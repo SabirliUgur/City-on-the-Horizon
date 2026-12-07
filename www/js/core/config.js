@@ -1,75 +1,74 @@
-export const APP_VERSION = "0.2.01.0";
+export const APP_VERSION = "0.2.02.0";
 export const GITHUB_REPO = "SabirliUgur/City-on-the-Horizon";
 
-export const GRID_W = 36;
-export const GRID_H = 36;
-export const HALF_W = GRID_W * 0.5;
-export const HALF_H = GRID_H * 0.5;
-export const TILE_W = 64;
+export const WORLD_SIZE = 1440;
+export const HALF_WORLD = WORLD_SIZE * 0.5;
+export const UNIT_SCALE = 1.6; // 40 world units = 64 iso pixels (matches classic scale)
 
-export const MIN_ZOOM = 0.4;
-export const MAX_ZOOM = 2.4;
+export const MIN_ZOOM = 0.35;
+export const MAX_ZOOM = 2.6;
 export const MIN_PITCH = 0.30;
 export const MAX_PITCH = 0.88;
 export const DEFAULT_PITCH = 0.50;
-export const PIPE_COVERAGE_RADIUS = 3;
 export const BASE_ISO_ANGLE = Math.PI * 0.25;
 
-export const T = {
-  EMPTY: 0, GRASS: 1, WATER: 2, SAND: 3, TREE: 4,
-  ROAD_LOCAL: 10, ROAD_AVENUE: 11, ROUNDABOUT: 12, HIGHWAY_EXIT: 13,
-  ROAD_ONEWAY: 14, ROAD_TREE_LOCAL: 15, ROAD_TREE_AVENUE: 16,
-  ZONE_R: 20, ZONE_C: 21, ZONE_I: 22,
-  BUILDING_R: 30, BUILDING_C: 31, BUILDING_I: 32,
-  POWER_WIND: 40, POWER_COAL: 41,
-  WATER_PUMP: 42, SEWAGE_PLANT: 43,
-  BUS_STOP: 50, PARK: 51, SCHOOL: 52
+export const PIPE_COVERAGE_RADIUS = 135;
+export const SNAP_NODE_DIST = 24;
+export const SNAP_SEG_DIST = 18;
+export const ROUNDABOUT_RADIUS = 34;
+
+export const ROAD_SPECS = {
+  road_local:       { name: 'Məhəllə yolu', width: 22, costPerUnit: 1.4, lanes: 2, trees: false, oneWay: false, cap: 0.08 },
+  road_oneway:      { name: 'Biristiqamətli yol', width: 20, costPerUnit: 1.8, lanes: 2, trees: false, oneWay: true, cap: 0.055 },
+  road_tree_local:  { name: 'Ağaclı məhəllə yolu', width: 32, costPerUnit: 2.3, lanes: 2, trees: true, oneWay: false, cap: 0.08 },
+  road_avenue:      { name: 'Prospekt', width: 34, costPerUnit: 3.6, lanes: 4, trees: false, oneWay: false, cap: 0.045 },
+  road_tree_avenue: { name: 'Ağaclı prospekt', width: 44, costPerUnit: 5.2, lanes: 4, trees: true, oneWay: false, cap: 0.045 },
+  highway:          { name: 'Xarici Magistral', width: 38, costPerUnit: 0, lanes: 4, trees: false, oneWay: false, cap: 0.035 }
 };
 
-export const DIRS = [
-  { dx: 0, dy: -1, bit: 1, name: 'Şimal (↑)' },
-  { dx: 1, dy: -1, bit: 2, name: 'Şimal-Şərq (↗)' },
-  { dx: 1, dy: 0, bit: 4, name: 'Şərq (→)' },
-  { dx: 1, dy: 1, bit: 8, name: 'Cənub-Şərq (↘)' },
-  { dx: 0, dy: 1, bit: 16, name: 'Cənub (↓)' },
-  { dx: -1, dy: 1, bit: 32, name: 'Cənub-Qərb (↙)' },
-  { dx: -1, dy: 0, bit: 64, name: 'Qərb (←)' },
-  { dx: -1, dy: -1, bit: 128, name: 'Şimal-Qərb (↖)' }
-];
+export const BUILDING_SPECS = {
+  power_wind:   { name: 'Külək turbini (25 MW)', w: 26, d: 26, h: 24, cost: 1500, radius: 0, powerCap: 25 },
+  power_coal:   { name: 'İstilik stansiyası (80 MW)', w: 46, d: 42, h: 24, cost: 3000, radius: 180, powerCap: 80 },
+  water_pump:   { name: 'Su nasosu (120 m³)', w: 32, d: 30, h: 13, cost: 800, radius: 0, waterCap: 120 },
+  sewage_plant: { name: 'Kanalizasiya təmizləyici (120 m³)', w: 38, d: 34, h: 14, cost: 900, radius: 140, sewageCap: 120 },
+  bus_stop:     { name: 'Avtobus dayanacağı', w: 18, d: 12, h: 10, cost: 300, radius: 160 },
+  park:         { name: 'Şəhər parkı', w: 44, d: 44, h: 4, cost: 200, radius: 160 },
+  school:       { name: 'Orta məktəb', w: 46, d: 38, h: 20, cost: 1200, radius: 260 }
+};
 
 export const TOOLS = {
   roads: [
-    { id: 'road_local', name: 'Məhəllə', icon: '🛣️', cost: 50, tile: T.ROAD_LOCAL, desc: '2 zolaqlı ikitərəfli məhəllə yolu' },
-    { id: 'road_oneway', name: 'Biristiqamət', icon: '➡️', cost: 70, tile: T.ROAD_ONEWAY, desc: 'Təkistiqamətli yol (sürüşdür və ya kliklə döndər)' },
-    { id: 'road_tree_local', name: 'Ağaclı Yol', icon: '🌳', cost: 90, tile: T.ROAD_TREE_LOCAL, desc: 'Ağaclı və səkilərlə əhatəli 2 zolaqlı yol' },
-    { id: 'road_avenue', name: 'Prospekt', icon: '🛤️', cost: 150, tile: T.ROAD_AVENUE, desc: '4 zolaqlı geniş prospekt' },
-    { id: 'road_tree_avenue', name: 'Ağaclı Prosp.', icon: '🌴', cost: 220, tile: T.ROAD_TREE_AVENUE, desc: 'Orta yaşıl zolaqlı və ağaclı 4 zolaqlı prospekt' },
-    { id: 'roundabout', name: 'Dairə', icon: '⭕', cost: 400, tile: T.ROUNDABOUT, desc: 'İki yolun kəsişməsinə klikləyərək təkistiqamətli dairə yaradın' }
+    { id: 'road_local', name: 'Məhəllə', icon: '🛣️', cost: 55, roadType: 'road_local', desc: '2 zolaqlı sərbəst məhəllə yolu' },
+    { id: 'road_oneway', name: 'Biristiqamət', icon: '➡️', cost: 70, roadType: 'road_oneway', desc: 'Çəkilən istiqamətdə təkistiqamətli yol' },
+    { id: 'road_tree_local', name: 'Ağaclı Yol', icon: '🌳', cost: 90, roadType: 'road_tree_local', desc: 'Yaşıl səkilər və ağaclarla əhatəli yol' },
+    { id: 'road_avenue', name: 'Prospekt', icon: '🛤️', cost: 145, roadType: 'road_avenue', desc: '4 zolaqlı geniş prospekt' },
+    { id: 'road_tree_avenue', name: 'Ağaclı Prosp.', icon: '🌴', cost: 210, roadType: 'road_tree_avenue', desc: 'Ağaclı 4 zolaqlı prospekt' },
+    { id: 'roundabout', name: 'Dairə', icon: '⭕', cost: 400, special: 'roundabout', desc: 'Kəsişmə düyününə klikləyərək təkistiqamətli dairə yaradın' }
   ],
   zones: [
-    { id: 'zone_r', name: 'Yaşayış', icon: '🏘️', cost: 10, tile: T.ZONE_R, desc: 'Yaşayış zonası (R)' },
-    { id: 'zone_c', name: 'Ticarət', icon: '🏬', cost: 10, tile: T.ZONE_C, desc: 'Ticarət zonası (C)' },
-    { id: 'zone_i', name: 'Sənaye', icon: '🏭', cost: 10, tile: T.ZONE_I, desc: 'Sənaye zonası (I)' }
+    { id: 'zone_r', name: 'Yaşayış', icon: '🏘️', cost: 15, zoneType: 'R', desc: 'Yol kənarında yaşayış parsellərini rəngləyin' },
+    { id: 'zone_c', name: 'Ticarət', icon: '🏬', cost: 15, zoneType: 'C', desc: 'Yol kənarında ticarət parsellərini rəngləyin' },
+    { id: 'zone_i', name: 'Sənaye', icon: '🏭', cost: 15, zoneType: 'I', desc: 'Yol kənarında sənaye parsellərini rəngləyin' }
   ],
   services: [
-    { id: 'power_wind', name: 'Külək', icon: '🌬️', cost: 1500, tile: T.POWER_WIND, desc: 'Təmiz enerji (25 MW)' },
-    { id: 'power_coal', name: 'Termik', icon: '🔥', cost: 3000, tile: T.POWER_COAL, desc: 'Güclü enerji (80 MW), çirkləndirir' },
-    { id: 'cable', name: 'Kabel', icon: '🔌', cost: 15, underground: 'cable', desc: 'Yeraltı elektrik kabeli xətti' },
-    { id: 'water_pump', name: 'Su nasosu', icon: '💧', cost: 800, tile: T.WATER_PUMP, desc: 'Təmiz su təchizatı (120 m³)' },
-    { id: 'sewage_plant', name: 'Kanalizasiya', icon: '🚽', cost: 900, tile: T.SEWAGE_PLANT, desc: 'Çirkab suların təmizlənməsi (120 m³)' },
-    { id: 'pipe', name: 'Boru', icon: '🚰', cost: 20, underground: 'pipe', desc: 'Yeraltı su və kanalizasiya borusu (3 xana radius)' },
-    { id: 'bus_stop', name: 'Avtobus', icon: '🚌', cost: 300, tile: T.BUS_STOP, desc: 'Yol üzərində dayanacaq (trafiki azaldır)' }
+    { id: 'power_wind', name: 'Külək', icon: '🌬️', cost: 1500, buildingType: 'power_wind', desc: 'Təmiz enerji (25 MW)' },
+    { id: 'power_coal', name: 'Termik', icon: '🔥', cost: 3000, buildingType: 'power_coal', desc: 'Güclü enerji (80 MW), çirkləndirir' },
+    { id: 'cable', name: 'Kabel', icon: '🔌', cost: 20, underground: 'cable', desc: 'Sərbəst yeraltı elektrik kabeli xətti' },
+    { id: 'water_pump', name: 'Su nasosu', icon: '💧', cost: 800, buildingType: 'water_pump', desc: 'Təmiz su təchizatı (120 m³)' },
+    { id: 'sewage_plant', name: 'Kanalizasiya', icon: '🚽', cost: 900, buildingType: 'sewage_plant', desc: 'Çirkab suların təmizlənməsi (120 m³)' },
+    { id: 'pipe', name: 'Boru', icon: '🚰', cost: 25, underground: 'pipe', desc: 'Yeraltı su/kanalizasiya borusu (135m əhatə)' },
+    { id: 'bus_stop', name: 'Avtobus', icon: '🚌', cost: 300, buildingType: 'bus_stop', desc: 'Yol kənarına dayanacaq yerləşdirin' }
   ],
   civic: [
-    { id: 'park', name: 'Park', icon: '🌳', cost: 200, tile: T.PARK, radius: 4, desc: 'Məmnuniyyət ↑, çirklənmə ↓' },
-    { id: 'school', name: 'Məktəb', icon: '🏫', cost: 1200, tile: T.SCHOOL, radius: 7, desc: 'Təhsil səviyyəsini artırır' }
+    { id: 'park', name: 'Park', icon: '🌳', cost: 200, buildingType: 'park', radius: 160, desc: 'Məmnuniyyət ↑, çirklənmə ↓' },
+    { id: 'school', name: 'Məktəb', icon: '🏫', cost: 1200, buildingType: 'school', radius: 260, desc: 'Təhsil səviyyəsini artırır' }
   ],
   tools: [
-    { id: 'bulldoze', name: 'Söküntü', icon: '🚜', cost: 20, action: false, desc: 'Bina, yol və ya yeraltı xətti sök' },
-    { id: 'query', name: 'Sorğu', icon: '🔍', cost: 0, action: false, desc: 'Xana və kommunikasiya məlumatı' },
+    { id: 'bulldoze', name: 'Söküntü', icon: '🚜', cost: 20, action: false, desc: 'Yol seqmenti, bina, zona və ya borunu sök' },
+    { id: 'query', name: 'Sorğu', icon: '🔍', cost: 0, action: false, desc: 'İstənilən obyekt və ərazi haqqında məlumat' },
     { id: 'overlay_traffic', name: 'Trafik', icon: '🚦', cost: 0, action: true, desc: 'Yol sıxlığı xəritəsi' },
-    { id: 'overlay_pollution', name: 'Çirklənmə', icon: '☣️', cost: 0, action: true, desc: 'Hava çirklənməsi xəritəsi' },
-    { id: 'overlay_landvalue', name: 'Torpaq', icon: '💎', cost: 0, action: true, desc: 'Torpaq dəyəri xəritəsi' },
+    { id: 'overlay_pollution', name: 'Çirklənmə', icon: '☣️', cost: 0, action: true, desc: 'Hava çirklənməsi sahəsi' },
+    { id: 'overlay_landvalue', name: 'Torpaq', icon: '💎', cost: 0, action: true, desc: 'Torpaq dəyəri sahəsi' },
     { id: 'tax', name: 'Vergi', icon: '💵', cost: 0, action: true, desc: 'Vergi dərəcəsini tənzimlə' }
   ],
   save: [

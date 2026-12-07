@@ -1,33 +1,31 @@
-import { HALF_W, HALF_H, TILE_W, MIN_ZOOM, MAX_ZOOM, DEFAULT_PITCH, BASE_ISO_ANGLE } from '../core/config.js';
+import { HALF_WORLD, UNIT_SCALE, MIN_ZOOM, MAX_ZOOM, DEFAULT_PITCH, BASE_ISO_ANGLE } from '../core/config.js';
 import { Game, clamp } from '../core/state.js';
 
-export function gridToIso(gx, gy) {
-  const cx = gx - HALF_W;
-  const cy = gy - HALF_H;
+export function worldToIso(wx, wy) {
+  const cx = (wx - HALF_WORLD) * UNIT_SCALE;
+  const cy = (wy - HALF_WORLD) * UNIT_SCALE;
   const theta = Game.camera.angle + BASE_ISO_ANGLE;
   const cosT = Math.cos(theta);
   const sinT = Math.sin(theta);
   const rx = cx * cosT - cy * sinT;
   const ry = cx * sinT + cy * cosT;
-  const scaleX = TILE_W * 0.70710678;
   return {
-    x: rx * scaleX,
-    y: ry * scaleX * Game.camera.pitch
+    x: rx * 0.70710678,
+    y: ry * 0.70710678 * Game.camera.pitch
   };
 }
 
-export function isoToGrid(ix, iy) {
-  const scaleX = TILE_W * 0.70710678;
-  const rx = ix / scaleX;
-  const ry = iy / (scaleX * Game.camera.pitch);
+export function isoToWorld(ix, iy) {
+  const rx = ix / 0.70710678;
+  const ry = iy / (0.70710678 * Game.camera.pitch);
   const theta = -(Game.camera.angle + BASE_ISO_ANGLE);
   const cosT = Math.cos(theta);
   const sinT = Math.sin(theta);
   const cx = rx * cosT - ry * sinT;
   const cy = rx * sinT + ry * cosT;
   return {
-    gx: cx + HALF_W,
-    gy: cy + HALF_H
+    x: cx / UNIT_SCALE + HALF_WORLD,
+    y: cy / UNIT_SCALE + HALF_WORLD
   };
 }
 
@@ -39,12 +37,36 @@ export function isoToScreen(ix, iy) {
   };
 }
 
-export function screenToGrid(sx, sy) {
+export function worldToScreen(wx, wy) {
+  const iso = worldToIso(wx, wy);
+  return isoToScreen(iso.x, iso.y);
+}
+
+export function screenToWorld(sx, sy) {
   const c = Game.camera;
   const ix = (sx - Game.width * 0.5 - c.x) / c.zoom;
   const iy = (sy - Game.height * 0.5 - c.y) / c.zoom;
-  const g = isoToGrid(ix, iy);
-  return { gx: Math.floor(g.gx), gy: Math.floor(g.gy) };
+  return isoToWorld(ix, iy);
+}
+
+export function getWorldDepth(wx, wy) {
+  const theta = Game.camera.angle + BASE_ISO_ANGLE;
+  const cx = wx - HALF_WORLD;
+  const cy = wy - HALF_WORLD;
+  return cx * Math.sin(theta) + cy * Math.cos(theta);
+}
+
+export function getOrientedCornersScreen(wx, wy, w, d, angle) {
+  const cosA = Math.cos(angle);
+  const sinA = Math.sin(angle);
+  const hw = w * 0.5;
+  const hd = d * 0.5;
+  return [
+    worldToScreen(wx - hw * cosA + hd * sinA, wy - hw * sinA - hd * cosA),
+    worldToScreen(wx + hw * cosA + hd * sinA, wy + hw * sinA - hd * cosA),
+    worldToScreen(wx + hw * cosA - hd * sinA, wy + hw * sinA + hd * cosA),
+    worldToScreen(wx - hw * cosA - hd * sinA, wy - hw * sinA + hd * cosA)
+  ];
 }
 
 export function zoomAtPoint(newZoom, sx, sy) {
@@ -55,22 +77,6 @@ export function zoomAtPoint(newZoom, sx, sy) {
   c.zoom = newZoom;
   c.x = sx - Game.width * 0.5 - wx * c.zoom;
   c.y = sy - Game.height * 0.5 - wy * c.zoom;
-}
-
-export function getTileCornersScreen(gx, gy, inset = 1.0) {
-  const pad = (1 - inset) * 0.5;
-  const x0 = gx + pad, x1 = gx + 1 - pad;
-  const y0 = gy + pad, y1 = gy + 1 - pad;
-  const p0 = gridToIso(x0, y0);
-  const p1 = gridToIso(x1, y0);
-  const p2 = gridToIso(x1, y1);
-  const p3 = gridToIso(x0, y1);
-  return [
-    isoToScreen(p0.x, p0.y),
-    isoToScreen(p1.x, p1.y),
-    isoToScreen(p2.x, p2.y),
-    isoToScreen(p3.x, p3.y)
-  ];
 }
 
 export function updateCameraHUD() {
@@ -85,9 +91,9 @@ export function updateCameraHUD() {
 export function resetCameraOrientation() {
   Game.camera.angle = 0;
   Game.camera.pitch = DEFAULT_PITCH;
-  Game.camera.zoom = 0.95;
+  Game.camera.zoom = 0.92;
   Game.camera.x = 0;
-  Game.camera.y = 30;
+  Game.camera.y = 20;
   updateCameraHUD();
   Game.hooks.showToast('🧭 Kamera standart bucağa sıfırlandı');
 }

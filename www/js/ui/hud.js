@@ -1,6 +1,6 @@
-import { T, DIRS, TOOLS } from '../core/config.js';
+import { ROAD_SPECS, BUILDING_SPECS, TOOLS } from '../core/config.js';
 import {
-  Game, fmtMoney, isRoad, isZone, isBuilding,
+  Game, fmtMoney, distPointToSegment, getPollutionAt, getLandValueAt,
   serializeCity, deserializeCity, resetGame
 } from '../core/state.js';
 import { updateCameraHUD, resetCameraOrientation } from '../render/camera.js';
@@ -24,8 +24,11 @@ export function setGameSpeed(spd) {
 
 export function activatePanMode() {
   Game.selectedTool = null;
+  Game.draftRoad = null;
+  Game.draftUtil = null;
   document.querySelectorAll('.tool').forEach(t => t.classList.remove('active'));
   document.getElementById('panModeBtn').classList.add('active');
+  document.getElementById('roadModeBar').classList.remove('show');
 }
 
 export function toggleUndergroundMode(forceState = null) {
@@ -86,40 +89,53 @@ export function updateHUD() {
   document.getElementById('rciI').style.width = Game.demand.I + '%';
 }
 
-export function showQueryInfo(x, y) {
-  const tile = Game.map[y][x];
+export function showQueryInfo(wx, wy) {
   const sheet = document.getElementById('infoSheet');
   document.getElementById('taxPanel').classList.remove('show');
 
-  const names = {
-    [T.GRASS]: 'Çəmənlik', [T.WATER]: 'Su hövzəsi', [T.SAND]: 'Sahil qumu', [T.TREE]: 'Meşə ağacı',
-    [T.ROAD_LOCAL]: 'Məhəllə yolu', [T.ROAD_ONEWAY]: 'Biristiqamətli yol',
-    [T.ROAD_TREE_LOCAL]: 'Ağaclı məhəllə yolu', [T.ROAD_AVENUE]: 'Prospekt',
-    [T.ROAD_TREE_AVENUE]: 'Ağaclı prospekt', [T.ROUNDABOUT]: 'Dairəvi kəsişmə (Təkistiqamətli)',
-    [T.HIGHWAY_EXIT]: 'Magistral çıxışı',
-    [T.ZONE_R]: 'Yaşayış zonası (R)', [T.ZONE_C]: 'Ticarət zonası (C)', [T.ZONE_I]: 'Sənaye zonası (I)',
-    [T.BUILDING_R]: 'Yaşayış binası', [T.BUILDING_C]: 'Ticarət mərkəzi', [T.BUILDING_I]: 'Sənaye obyekti',
-    [T.POWER_WIND]: 'Külək turbini (25 MW)', [T.POWER_COAL]: 'İstilik stansiyası (80 MW)',
-    [T.WATER_PUMP]: 'Su nasosu (120 m³)', [T.SEWAGE_PLANT]: 'Kanalizasiya təmizləyici (120 m³)',
-    [T.BUS_STOP]: 'Avtobus dayanacağı', [T.PARK]: 'Şəhər parkı', [T.SCHOOL]: 'Orta məktəb'
-  };
+  let title = `Məkan (${Math.round(wx)}m, ${Math.round(wy)}m)`;
+  let rows = [];
 
-  const name = names[tile.type] || 'Ərazi';
-  let html = `<div class="panelHeader"><h3>${name} (${x}, ${y})</h3><button class="closeMini" id="closeInfoSheetBtn">✕</button></div>`;
-  if (tile.type === T.ROAD_ONEWAY) {
-    html += `<div class="row"><span>Hərəkət istiqaməti:</span><span>${DIRS[(tile.roadDir || 0) % 8].name}</span></div>`;
+  const hitBld = Game.buildings.find(b => Math.hypot(wx - b.x, wy - b.y) < Math.max(b.w, b.d) * 0.65);
+  const hitLot = Game.lots.find(l => Math.hypot(wx - l.x, wy - l.y) < 18);
+  const hitNode = Game.nodes.find(n => n.isRoundabout && Math.hypot(wx - n.x, wy - n.y) < 35);
+  let hitSeg = null;
+  for (const seg of Game.segments) {
+    if (!seg.samples) continue;
+    for (let i = 0; i < seg.samples.length - 1; i++) {
+      if (distPointToSegment(wx, wy, seg.samples[i].x, seg.samples[i].y, seg.samples[i + 1].x, seg.samples[i + 1].y).dist < 18) {
+        hitSeg = seg; break;
+      }
+    }
+    if (hitSeg) break;
   }
-  if (isBuilding(tile.type) || isZone(tile.type)) {
-    html += `<div class="row"><span>İnkişaf səviyyəsi:</span><span>Səviyyə ${tile.level} / 3</span></div>`;
+
+  if (hitBld) {
+    const spec = BUILDING_SPECS[hitBld.type];
+    title = spec ? spec.name : hitBld.type;
+    rows.push(['Elektrik', hitBld.powered ? '⚡ Aktiv' : '❌ Yoxdur']);
+    rows.push(['Su / Kanalizasiya', hitBld.watered && hitBld.sewaged ? '💧 Aktiv' : '❌ Boru lazımdır']);
+  } else if (hitLot) {
+    const zNames = { R: 'Yaşayış', C: 'Ticarət', I: 'Sənaye' };
+    title = hitLot.zone ? `${zNames[hitLot.zone]} Zonası` : 'Boş Yolboyu Parsel';
+    rows.push(['İnkişaf səviyyəsi', `Səviyyə ${hitLot.level} / 3`]);
+    rows.push(['Elektrik', hitLot.powered ? '⚡ Aktiv' : '❌ Kabel lazımdır']);
+    rows.push(['Su / Kanalizasiya', `${hitLot.watered ? '💧' : '❌'} / ${hitLot.sewaged ? '🚽' : '❌'}`]);
+  } else if (hitNode) {
+    title = 'Dairəvi Kəsişmə (Təkistiqamətli)';
+  } else if (hitSeg) {
+    const spec = ROAD_SPECS[hitSeg.type] || ROAD_SPECS.road_local;
+    title = spec.name + (hitSeg.isBridge ? ' (Körpü)' : '');
+    rows.push(['Uzunluq', `${Math.round(hitSeg.length)} m`]);
+    rows.push(['Trafik sıxlığı', `${Math.round(hitSeg.traffic * 100)}%`]);
   }
-  if (isRoad(tile.type)) {
-    html += `<div class="row"><span>Trafik sıxlığı:</span><span>${Math.round(tile.traffic * 100)}%</span></div>`;
+
+  rows.push(['Çirklənmə / Torpaq dəyəri', `${Math.round(getPollutionAt(wx, wy))} / ${Math.round(getLandValueAt(wx, wy))}`]);
+
+  let html = `<div class="panelHeader"><h3>${title}</h3><button class="closeMini" id="closeInfoSheetBtn">✕</button></div>`;
+  for (const [k, v] of rows) {
+    html += `<div class="row"><span>${k}:</span><span>${v}</span></div>`;
   }
-  html += `<div class="row"><span>Yeraltı xətlər:</span><span>${tile.hasPipe ? '🚰 Boru ' : ''}${tile.hasCable ? '🔌 Kabel' : (!tile.hasPipe ? 'Yoxdur' : '')}</span></div>`;
-  html += `<div class="row"><span>Elektrik təchizatı:</span><span>${Game.powered[y][x] ? '⚡ Aktiv' : '❌ Yoxdur'}</span></div>`;
-  html += `<div class="row"><span>Su təchizatı:</span><span>${Game.watered[y][x] ? '💧 Aktiv' : '❌ Boru lazımdır'}</span></div>`;
-  html += `<div class="row"><span>Kanalizasiya:</span><span>${Game.sewaged[y][x] ? '🚽 Aktiv' : '❌ Boru lazımdır'}</span></div>`;
-  html += `<div class="row"><span>Çirklənmə / Torpaq dəyəri:</span><span>${Math.round(Game.pollution[y][x])} / ${Math.round(Game.landValue[y][x])}</span></div>`;
 
   sheet.innerHTML = html;
   sheet.classList.add('show');
@@ -155,11 +171,13 @@ export function renderToolGrid() {
       el.classList.add('active');
       document.getElementById('panModeBtn').classList.remove('active');
       Game.selectedTool = tool;
+      Game.draftRoad = null;
+      Game.draftUtil = null;
       document.getElementById('taxPanel').classList.remove('show');
 
-      if (tool.underground) {
-        toggleUndergroundMode(true);
-      }
+      document.getElementById('roadModeBar').classList.toggle('show', Boolean(tool.roadType));
+
+      if (tool.underground) toggleUndergroundMode(true);
       if (tool.desc) showToast(`${tool.icon} ${tool.desc}`);
     });
 
@@ -237,10 +255,25 @@ export function setupUI() {
     });
   });
 
-  document.querySelectorAll('#timeControls .tbtn').forEach(btn => {
+  document.querySelectorAll('.rmBtn[data-rmode]').forEach(btn => {
     btn.addEventListener('click', () => {
-      setGameSpeed(parseInt(btn.dataset.speed, 10));
+      document.querySelectorAll('.rmBtn[data-rmode]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      Game.roadDrawMode = btn.dataset.rmode;
+      Game.draftRoad = null;
+      const labels = { straight: '📏 Düz yol rejimi', curved: '〰️ 3 nöqtəli əyri Bezier rejimi', freehand: '✍️ Barmaqla sərbəst cığır rejimi' };
+      showToast(labels[Game.roadDrawMode]);
     });
+  });
+
+  document.getElementById('snapToggleBtn').addEventListener('click', (e) => {
+    Game.snapEnabled = !Game.snapEnabled;
+    e.currentTarget.classList.toggle('active', Game.snapEnabled);
+    showToast(Game.snapEnabled ? '🧲 Yol maqniti aktivdir' : 'Yol maqniti söndürüldü');
+  });
+
+  document.querySelectorAll('#timeControls .tbtn').forEach(btn => {
+    btn.addEventListener('click', () => setGameSpeed(parseInt(btn.dataset.speed, 10)));
   });
 
   document.getElementById('panModeBtn').addEventListener('click', activatePanMode);

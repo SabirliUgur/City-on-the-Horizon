@@ -15,7 +15,7 @@
 <!-- TOP BAR -->
 <div id="topBar" class="glass">
   <div class="titleWrap">
-    <div class="title">🌆 City on the Horizon <span id="appVersionBadge" style="font-size:10px;opacity:0.75;font-weight:500;">v0.2.01.0</span></div>
+    <div class="title">🌆 City on the Horizon <span id="appVersionBadge" style="font-size:10px;opacity:0.75;font-weight:500;">v0.2.02.0</span></div>
     <span class="modeBadge" id="hudModeBadge" title="Cihaz modunu dəyiş">💻 PC</span>
   </div>
   <div class="statsWrap">
@@ -63,6 +63,14 @@
     <button class="tbtn ugBtn" id="ugToggleBtn" title="Yeraltı boru və kabel görünüşü (U)">🕳️ Yeraltı</button>
   </div>
   <div id="overlayIndicator" class="glass"></div>
+</div>
+
+<!-- FLOATING ROAD DRAW MODE BAR -->
+<div id="roadModeBar" class="glass">
+  <button class="rmBtn active" data-rmode="straight" title="Düz yol çək">📏 Düz</button>
+  <button class="rmBtn" data-rmode="curved" title="3 nöqtəli əyri Bezier yol">〰️ Əyri</button>
+  <button class="rmBtn" data-rmode="freehand" title="Barmaqla sərbəst cığır">✍️ Sərbəst</button>
+  <button class="rmBtn snapBtn active" id="snapToggleBtn" title="Yol və bucaq maqniti">🧲</button>
 </div>
 
 <!-- PC HINT BAR -->
@@ -128,7 +136,7 @@
       <button class="mbtn secondary" id="resetCamBtn">🧭 Kameranı sıfırla (0°)</button>
       <button class="mbtn" id="closeSettingsBtn">Tamam</button>
     </div>
-    <button class="mbtn" id="btnCheckUpdate" style="width:100%;margin-top:10px;background:rgba(56,189,248,0.18);border-color:#38bdf8;">🔄 Yeniləmələri yoxla (v0.2.01.0)</button>
+    <button class="mbtn" id="btnCheckUpdate" style="width:100%;margin-top:10px;background:rgba(56,189,248,0.18);border-color:#38bdf8;">🔄 Yeniləmələri yoxla (v0.2.02.0)</button>
   </div>
 </div>
 

@@ -1,26 +1,30 @@
-import { GRID_W, GRID_H, HALF_W, HALF_H, TILE_W, PIPE_COVERAGE_RADIUS, BASE_ISO_ANGLE, T, DIRS } from '../core/config.js';
 import {
-  Game, clamp, lerp, inBounds, tileAt, isRoad, isZone, isBuilding,
-  isRoadIntersection, hasAdjacentRoad
+  WORLD_SIZE, UNIT_SCALE, PIPE_COVERAGE_RADIUS, ROUNDABOUT_RADIUS,
+  ROAD_SPECS, BUILDING_SPECS
+} from '../core/config.js';
+import {
+  Game, clamp, lerp, riverCenterX, getConnectedSegments,
+  getPollutionAt, getLandValueAt
 } from '../core/state.js';
-import { gridToIso, isoToScreen, screenToGrid, getTileCornersScreen } from './camera.js';
-import { canPlaceTool } from '../world/map.js';
+import {
+  worldToIso, worldToScreen, getWorldDepth, getOrientedCornersScreen
+} from './camera.js';
+import { evalQuadBezier } from '../world/roads.js';
 
-function drawQuad(ctx, pts, fill, stroke, lineWidth = 1) {
+function drawPoly(ctx, pts, fill, stroke, lineWidth = 1) {
   ctx.beginPath();
   ctx.moveTo(pts[0].x, pts[0].y);
-  ctx.lineTo(pts[1].x, pts[1].y);
-  ctx.lineTo(pts[2].x, pts[2].y);
-  ctx.lineTo(pts[3].x, pts[3].y);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
   ctx.closePath();
   if (fill) { ctx.fillStyle = fill; ctx.fill(); }
   if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke(); }
 }
 
-function drawBuilding(ctx, gx, gy, sx, sy, z, scaleFactor, height, colorTop, colorLeft, colorRight, windows) {
-  const basePts = getTileCornersScreen(gx, gy, scaleFactor);
-  const h = height * z;
-  const topPts = basePts.map(p => ({ x: p.x, y: p.y - h }));
+function drawOrientedBox(ctx, wx, wy, w, d, angle, h, colorTop, colorLeft, colorRight, windows = false) {
+  const z = Game.camera.zoom;
+  const basePts = getOrientedCornersScreen(wx, wy, w, d, angle);
+  const topPts = basePts.map(p => ({ x: p.x, y: p.y - h * z }));
+  const centerScr = worldToScreen(wx, wy);
 
   const edges = [0, 1, 2, 3].map(i => {
     const j = (i + 1) % 4;
@@ -34,7 +38,7 @@ function drawBuilding(ctx, gx, gy, sx, sy, z, scaleFactor, height, colorTop, col
   const frontEdges = edges.slice(0, 2);
 
   for (const e of frontEdges) {
-    const isLeftish = e.avgX < sx;
+    const isLeftish = e.avgX < centerScr.x;
     ctx.beginPath();
     ctx.moveTo(basePts[e.i].x, basePts[e.i].y);
     ctx.lineTo(basePts[e.j].x, basePts[e.j].y);
@@ -44,9 +48,9 @@ function drawBuilding(ctx, gx, gy, sx, sy, z, scaleFactor, height, colorTop, col
     ctx.fillStyle = isLeftish ? colorLeft : colorRight;
     ctx.fill();
 
-    if (windows && height >= 16 && z >= 0.45) {
-      const rows = Math.floor(height / 9);
-      ctx.fillStyle = 'rgba(254, 240, 138, 0.78)';
+    if (windows && h >= 16 && z >= 0.45) {
+      const rows = Math.floor(h / 9);
+      ctx.fillStyle = 'rgba(254, 240, 138, 0.8)';
       const winSize = Math.max(1.5, 2.2 * z);
       for (let r = 0; r < rows; r++) {
         const ty = (r + 0.5) / rows;
@@ -54,462 +58,180 @@ function drawBuilding(ctx, gx, gy, sx, sy, z, scaleFactor, height, colorTop, col
           const tx = (c + 1) / 3;
           const bx = lerp(basePts[e.i].x, basePts[e.j].x, tx);
           const by = lerp(basePts[e.i].y, basePts[e.j].y, tx);
-          const wy = by - h * (0.18 + ty * 0.68);
-          ctx.fillRect(bx - winSize * 0.5, wy, winSize, winSize * 1.2);
+          const wy2 = by - h * z * (0.18 + ty * 0.68);
+          ctx.fillRect(bx - winSize * 0.5, wy2, winSize, winSize * 1.2);
         }
       }
     }
   }
 
-  drawQuad(ctx, topPts, colorTop, 'rgba(255,255,255,0.12)', Math.max(0.5, 0.8 * z));
+  drawPoly(ctx, topPts, colorTop, 'rgba(255,255,255,0.14)', Math.max(0.5, 0.8 * z));
 }
 
-function drawTree(ctx, sx, sy, z, variant) {
+function drawTreeAt(ctx, wx, wy, r, variant) {
+  const z = Game.camera.zoom;
+  const scr = worldToScreen(wx, wy);
   ctx.fillStyle = '#5a3a1e';
-  ctx.fillRect(sx - 1 * z, sy - 4 * z, 2 * z, 6 * z);
-  const radius = (4.5 + variant * 2.2) * z;
+  ctx.fillRect(scr.x - 1.1 * z, scr.y - 4.5 * z, 2.2 * z, 6.5 * z);
+  const rad = r * z;
   ctx.fillStyle = variant > 0.5 ? '#2d6a3e' : '#3a8a4e';
   ctx.beginPath();
-  ctx.arc(sx, sy - 6 * z - radius * 0.6, radius, 0, Math.PI * 2);
+  ctx.arc(scr.x, scr.y - 6 * z - rad * 0.55, rad, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = 'rgba(255,255,255,0.16)';
   ctx.beginPath();
-  ctx.arc(sx - radius * 0.3, sy - 7 * z - radius * 0.7, radius * 0.45, 0, Math.PI * 2);
+  ctx.arc(scr.x - rad * 0.3, scr.y - 7 * z - rad * 0.65, rad * 0.45, 0, Math.PI * 2);
   ctx.fill();
 }
 
-function drawRoadFlat(ctx, gx, gy, pts, sx, sy, z, tile) {
-  const type = tile.type;
-  const conn = tile.roadConn;
-  const isAvenue = type === T.ROAD_AVENUE || type === T.ROAD_TREE_AVENUE;
-  const isTreeRoad = type === T.ROAD_TREE_LOCAL || type === T.ROAD_TREE_AVENUE;
-  const isOneWay = type === T.ROAD_ONEWAY;
+function drawSegmentFlat(ctx, seg) {
+  if (!seg.samples || seg.samples.length < 2) return;
+  const z = Game.camera.zoom;
+  const spec = ROAD_SPECS[seg.type] || ROAD_SPECS.road_local;
+  const pxScale = UNIT_SCALE * z * 0.70710678;
 
-  const edges = [];
-  for (const d of DIRS) {
-    if (conn & d.bit) {
-      const edgeIso = gridToIso(gx + 0.5 + d.dx * 0.5, gy + 0.5 + d.dy * 0.5);
-      const edgeScr = isoToScreen(edgeIso.x, edgeIso.y);
-      edges.push({ dx: edgeScr.x - sx, dy: edgeScr.y - sy, bit: d.bit });
+  const trace = () => {
+    ctx.beginPath();
+    for (let i = 0; i < seg.samples.length; i++) {
+      const p = worldToScreen(seg.samples[i].x, seg.samples[i].y);
+      if (i === 0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
     }
-  }
-
-  if (edges.length === 2) {
-    const sum = edges[0].bit + edges[1].bit;
-    edges[0].isStraight = (sum === 17 || sum === 34 || sum === 68 || sum === 136);
-  }
+  };
 
   ctx.save();
-  ctx.translate(sx, sy);
-  ctx.scale(1, Game.camera.pitch);
-
-  function tracePath() {
-    ctx.beginPath();
-    if (edges.length === 0) {
-      ctx.moveTo(0, 0); ctx.lineTo(0.1, 0);
-    } else if (edges.length === 2 && edges[0].isStraight) {
-      ctx.moveTo(edges[0].dx, edges[0].dy / Game.camera.pitch);
-      ctx.lineTo(edges[1].dx, edges[1].dy / Game.camera.pitch);
-    } else if (edges.length === 2) {
-      ctx.moveTo(edges[0].dx, edges[0].dy / Game.camera.pitch);
-      ctx.quadraticCurveTo(0, 0, edges[1].dx, edges[1].dy / Game.camera.pitch);
-    } else {
-      for (const e of edges) {
-        ctx.moveTo(0, 0);
-        ctx.lineTo(e.dx, e.dy / Game.camera.pitch);
-      }
-    }
-  }
-
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  if (isTreeRoad) {
-    tracePath();
-    ctx.strokeStyle = '#2d7a47';
-    ctx.lineWidth = (isAvenue ? 1.05 : 0.85) * TILE_W * z;
+  // 1. Bridge Outer Deck & Railings if over water
+  if (seg.isBridge) {
+    trace();
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = (spec.width + 6) * pxScale;
     ctx.stroke();
   }
 
-  tracePath();
-  ctx.strokeStyle = isAvenue ? '#222733' : '#333946';
-  ctx.lineWidth = (isAvenue ? 0.75 : 0.5) * TILE_W * z;
+  // 2. Green Sidewalk / Boulevard for Tree Roads
+  if (spec.trees && !seg.isBridge) {
+    trace();
+    ctx.strokeStyle = '#2d7a47';
+    ctx.lineWidth = spec.width * pxScale;
+    ctx.stroke();
+  }
+
+  // 3. Asphalt Surface
+  const asphaltW = spec.trees ? spec.width * 0.68 : spec.width;
+  trace();
+  ctx.strokeStyle = seg.type === 'highway' ? '#181d28' : (spec.lanes === 4 ? '#222733' : '#333946');
+  ctx.lineWidth = asphaltW * pxScale;
   ctx.stroke();
 
-  tracePath();
-  ctx.strokeStyle = isAvenue ? 'rgba(250, 204, 21, 0.15)' : 'rgba(255, 255, 255, 0.12)';
-  ctx.lineWidth = Math.max(1, (isAvenue ? 1.5 : 1) * z);
-  if (!isAvenue && !isOneWay) ctx.setLineDash([7 * z, 9 * z]);
+  // 4. Center Lane Markings (Soft Contrast)
+  trace();
+  ctx.strokeStyle = seg.type === 'highway' || spec.lanes === 4
+    ? 'rgba(250, 204, 21, 0.22)'
+    : 'rgba(255, 255, 255, 0.14)';
+  ctx.lineWidth = Math.max(1, 1.3 * z);
+  if (spec.lanes === 2 && !spec.oneWay) ctx.setLineDash([7 * z, 9 * z]);
   ctx.stroke();
   ctx.setLineDash([]);
-  ctx.restore();
 
-  if (isOneWay) {
-    const dir = DIRS[(tile.roadDir || 0) % 8];
-    const pBackIso = gridToIso(gx + 0.5 - dir.dx * 0.22, gy + 0.5 - dir.dy * 0.22);
-    const pTipIso = gridToIso(gx + 0.5 + dir.dx * 0.22, gy + 0.5 + dir.dy * 0.22);
-    const perp = { dx: -dir.dy * 0.15, dy: dir.dx * 0.15 };
-    const pLeftIso = gridToIso(gx + 0.5 + perp.dx, gy + 0.5 + perp.dy);
-    const pRightIso = gridToIso(gx + 0.5 - perp.dx, gy + 0.5 - perp.dy);
+  // 5. One-way Directional Chevrons along spline
+  if (spec.oneWay && seg.length > 35) {
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
+    ctx.lineWidth = Math.max(1.4, 1.8 * z);
+    for (let i = 1; i < seg.samples.length - 1; i += 3) {
+      const sp = seg.samples[i];
+      const cosA = Math.cos(sp.angle), sinA = Math.sin(sp.angle);
+      const tip = worldToScreen(sp.x + cosA * 6, sp.y + sinA * 6);
+      const back = worldToScreen(sp.x - cosA * 6, sp.y - sinA * 6);
+      const left = worldToScreen(sp.x - sinA * 4, sp.y + cosA * 4);
+      const right = worldToScreen(sp.x + sinA * 4, sp.y - cosA * 4);
+      ctx.beginPath();
+      ctx.moveTo(back.x, back.y);
+      ctx.lineTo(tip.x, tip.y);
+      ctx.moveTo(left.x, left.y);
+      ctx.lineTo(tip.x, tip.y);
+      ctx.lineTo(right.x, right.y);
+      ctx.stroke();
+    }
+  }
 
-    const pTip = isoToScreen(pTipIso.x, pTipIso.y);
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
-    ctx.lineWidth = Math.max(1.5, 2 * z);
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(isoToScreen(pBackIso.x, pBackIso.y).x, isoToScreen(pBackIso.x, pBackIso.y).y);
-    ctx.lineTo(pTip.x, pTip.y);
-    ctx.moveTo(isoToScreen(pLeftIso.x, pLeftIso.y).x, isoToScreen(pLeftIso.x, pLeftIso.y).y);
-    ctx.lineTo(pTip.x, pTip.y);
-    ctx.lineTo(isoToScreen(pRightIso.x, pRightIso.y).x, isoToScreen(pRightIso.x, pRightIso.y).y);
+  // 6. Traffic Overlay Tint
+  if (Game.overlay === 'traffic') {
+    trace();
+    const col = seg.traffic < 0.3 ? 'rgba(74, 222, 128, 0.55)'
+      : seg.traffic < 0.7 ? 'rgba(250, 204, 21, 0.65)'
+      : 'rgba(239, 68, 68, 0.78)';
+    ctx.strokeStyle = col;
+    ctx.lineWidth = asphaltW * pxScale;
     ctx.stroke();
   }
+
+  ctx.restore();
 }
 
-function drawRoadTrees(ctx, gx, gy, z, tile) {
-  if (z <= 0.48) return;
-  const isAvenue = tile.type === T.ROAD_TREE_AVENUE;
-  const treeOffsets = isAvenue
-    ? [{ dx: 0.14, dy: 0.14 }, { dx: 0.86, dy: 0.86 }, { dx: 0.5, dy: 0.5 }]
-    : [{ dx: 0.14, dy: 0.14 }, { dx: 0.86, dy: 0.86 }];
-  for (const off of treeOffsets) {
-    const tIso = gridToIso(gx + off.dx, gy + off.dy);
-    const tScr = isoToScreen(tIso.x, tIso.y);
-    ctx.fillStyle = '#5a3a1e';
-    ctx.fillRect(tScr.x - 0.8 * z, tScr.y - 2.5 * z, 1.6 * z, 3.5 * z);
-    ctx.fillStyle = isAvenue ? '#10b981' : '#22c55e';
-    ctx.beginPath();
-    ctx.arc(tScr.x, tScr.y - 4.2 * z, 2.5 * z, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-function drawRoundaboutFlat(ctx, sx, sy, z) {
-  const rx = TILE_W * 0.44 * z;
+function drawRoundaboutFlat(ctx, node) {
+  const z = Game.camera.zoom;
+  const scr = worldToScreen(node.x, node.y);
+  const rx = ROUNDABOUT_RADIUS * UNIT_SCALE * z * 0.70710678;
   const ry = rx * Game.camera.pitch;
 
   ctx.fillStyle = '#222733';
   ctx.beginPath();
-  ctx.ellipse(sx, sy, rx * 1.15, ry * 1.15, 0, 0, Math.PI * 2);
+  ctx.ellipse(scr.x, scr.y, rx * 1.12, ry * 1.12, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = '#475569';
   ctx.beginPath();
-  ctx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
+  ctx.ellipse(scr.x, scr.y, rx * 0.96, ry * 0.96, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = '#1e2430';
   ctx.beginPath();
-  ctx.ellipse(sx, sy, rx * 0.90, ry * 0.90, 0, 0, Math.PI * 2);
+  ctx.ellipse(scr.x, scr.y, rx * 0.88, ry * 0.88, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+  // Counter-clockwise animated arrows
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
   ctx.lineWidth = Math.max(1.2, 1.6 * z);
   const spin = -Game.animTime * 1.4;
   for (let i = 0; i < 4; i++) {
     const a = spin + i * (Math.PI * 0.5);
-    const arcLen = 0.38;
     ctx.beginPath();
-    ctx.ellipse(sx, sy, rx * 0.68, ry * 0.68, 0, a - arcLen, a);
+    ctx.ellipse(scr.x, scr.y, rx * 0.68, ry * 0.68, 0, a - 0.38, a);
     ctx.stroke();
-
-    const tipX = sx + Math.cos(a - arcLen) * rx * 0.68;
-    const tipY = sy + Math.sin(a - arcLen) * ry * 0.68;
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.4)';
-    ctx.beginPath();
-    ctx.arc(tipX, tipY, Math.max(1.3, 1.8 * z), 0, Math.PI * 2);
-    ctx.fill();
   }
 
+  // Green center island
   ctx.fillStyle = '#22c55e';
   ctx.beginPath();
-  ctx.ellipse(sx, sy, rx * 0.42, ry * 0.42, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.1)';
-  ctx.lineWidth = Math.max(1, 1.2 * z);
-  ctx.stroke();
-}
-
-function drawRoundaboutTrees(ctx, sx, sy, z) {
-  ctx.fillStyle = '#facc15';
-  ctx.beginPath();
-  ctx.arc(sx, sy - 1.5 * z, 2.2 * z, 0, Math.PI * 2);
+  ctx.ellipse(scr.x, scr.y, rx * 0.42, ry * 0.42, 0, 0, Math.PI * 2);
   ctx.fill();
 }
 
-function drawHighwayExit(ctx, gx, gy, pts, z) {
-  drawQuad(ctx, pts, '#181c26', 'rgba(250,204,21,0.3)', 1);
-  const topMid = isoToScreen(gridToIso(gx + 0.5, gy).x, gridToIso(gx + 0.5, gy).y);
-  const botMid = isoToScreen(gridToIso(gx + 0.5, gy + 1).x, gridToIso(gx + 0.5, gy + 1).y);
-  ctx.strokeStyle = '#facc15';
-  ctx.lineWidth = Math.max(1.5, 2 * z);
-  ctx.beginPath();
-  ctx.moveTo(topMid.x, topMid.y);
-  ctx.lineTo(botMid.x, botMid.y);
-  ctx.stroke();
-}
-
-function drawZone(ctx, gx, gy, zoneType, z) {
-  const colors = {
-    [T.ZONE_R]: 'rgba(74, 222, 128, 0.34)',
-    [T.ZONE_C]: 'rgba(96, 165, 250, 0.34)',
-    [T.ZONE_I]: 'rgba(250, 204, 21, 0.34)'
-  };
-  const borders = {
-    [T.ZONE_R]: 'rgba(74, 222, 128, 0.85)',
-    [T.ZONE_C]: 'rgba(96, 165, 250, 0.85)',
-    [T.ZONE_I]: 'rgba(250, 204, 21, 0.85)'
-  };
-  drawQuad(ctx, getTileCornersScreen(gx, gy, 0.90), colors[zoneType], borders[zoneType], Math.max(1, 1.2 * z));
-}
-
-function drawResidential(ctx, gx, gy, sx, sy, z, level) {
-  const heights = [0, 14, 26, 42];
-  const h = heights[level] || 14;
-  const palettes = [
-    ['#86efac', '#22c55e', '#16a34a'],
-    ['#6ee7b7', '#10b981', '#059669'],
-    ['#bbf7d0', '#4ade80', '#15803d']
-  ];
-  const c = palettes[clamp(level - 1, 0, 2)];
-  drawBuilding(ctx, gx, gy, sx, sy, z, 0.72, h, c[0], c[1], c[2], level >= 2);
-}
-
-function drawCommercial(ctx, gx, gy, sx, sy, z, level) {
-  const heights = [0, 16, 30, 50];
-  const h = heights[level] || 16;
-  const palettes = [
-    ['#93c5fd', '#3b82f6', '#2563eb'],
-    ['#7dd3fc', '#0ea5e9', '#0284c7'],
-    ['#bae6fd', '#38bdf8', '#0369a1']
-  ];
-  const c = palettes[clamp(level - 1, 0, 2)];
-  drawBuilding(ctx, gx, gy, sx, sy, z, 0.74, h, c[0], c[1], c[2], level >= 2);
-  if (level >= 2) {
-    ctx.fillStyle = 'rgba(250, 204, 21, 0.92)';
-    ctx.fillRect(sx - 4 * z, sy - (h + 4) * z, 8 * z, 3 * z);
-  }
-}
-
-function drawIndustrial(ctx, gx, gy, sx, sy, z, level) {
-  const heights = [0, 12, 20, 28];
-  const h = heights[level] || 12;
-  const palettes = [
-    ['#fde68a', '#eab308', '#ca8a04'],
-    ['#fcd34d', '#f59e0b', '#d97706'],
-    ['#fef08a', '#facc15', '#a16207']
-  ];
-  const c = palettes[clamp(level - 1, 0, 2)];
-  drawBuilding(ctx, gx, gy, sx, sy, z, 0.80, h, c[0], c[1], c[2], false);
-  ctx.fillStyle = '#57534e';
-  ctx.fillRect(sx + 6 * z, sy - (h + 10) * z, 3.5 * z, 11 * z);
-  ctx.fillStyle = 'rgba(200, 200, 200, 0.45)';
-  const t = Game.animTime * 2.2;
-  for (let i = 0; i < 3; i++) {
-    ctx.beginPath();
-    ctx.arc(sx + 7.5 * z + Math.sin(t + i) * 2 * z, sy - (h + 13 + i * 4) * z, (1.8 + i * 0.7) * z, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-function drawWindTurbine(ctx, sx, sy, z) {
-  ctx.fillStyle = '#e5e7eb';
-  ctx.fillRect(sx - 1.2 * z, sy - 22 * z, 2.4 * z, 23 * z);
-  ctx.fillStyle = '#d1d5db';
-  ctx.beginPath();
-  ctx.arc(sx, sy - 22 * z, 2.2 * z, 0, Math.PI * 2);
-  ctx.fill();
-  const angle = Game.animTime * (Game.speed > 0 ? 2.4 : 0);
-  ctx.strokeStyle = '#f8fafc';
-  ctx.lineWidth = Math.max(1.2, 2 * z);
-  for (let i = 0; i < 3; i++) {
-    const a = angle + i * (Math.PI * 2 / 3);
-    ctx.beginPath();
-    ctx.moveTo(sx, sy - 22 * z);
-    ctx.lineTo(sx + Math.cos(a) * 12 * z, sy - 22 * z + Math.sin(a) * 12 * z);
-    ctx.stroke();
-  }
-}
-
-function drawCoalPlant(ctx, gx, gy, sx, sy, z) {
-  drawBuilding(ctx, gx, gy, sx, sy, z, 0.82, 22, '#78716c', '#57534e', '#44403c', false);
-  ctx.fillStyle = '#44403c';
-  ctx.fillRect(sx - 9 * z, sy - 36 * z, 4 * z, 18 * z);
-  ctx.fillRect(sx + 5 * z, sy - 36 * z, 4 * z, 18 * z);
-  ctx.fillStyle = '#dc2626';
-  ctx.fillRect(sx - 9 * z, sy - 32 * z, 4 * z, 2 * z);
-  ctx.fillRect(sx + 5 * z, sy - 32 * z, 4 * z, 2 * z);
-  const t = Game.animTime * 2.0;
-  ctx.fillStyle = 'rgba(110, 110, 110, 0.55)';
-  for (let i = 0; i < 4; i++) {
-    ctx.beginPath();
-    ctx.arc(sx - 7 * z + Math.sin(t + i) * 3 * z, sy - (40 + i * 5) * z, (2.5 + i * 0.8) * z, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(sx + 7 * z + Math.cos(t + i) * 3 * z, sy - (40 + i * 5) * z, (2.5 + i * 0.8) * z, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-function drawWaterPump(ctx, gx, gy, sx, sy, z) {
-  drawBuilding(ctx, gx, gy, sx, sy, z, 0.65, 11, '#60a5fa', '#2563eb', '#1e40af', false);
-  ctx.fillStyle = '#94a3b8';
-  ctx.fillRect(sx + 6 * z, sy - 6 * z, 9 * z, 3 * z);
-  ctx.strokeStyle = '#e0f2fe';
-  ctx.lineWidth = Math.max(1.2, 1.8 * z);
-  ctx.beginPath();
-  ctx.arc(sx - 5 * z, sy - 8 * z, 4 * z, 0, Math.PI * 2);
-  ctx.stroke();
-}
-
-function drawSewagePlant(ctx, gx, gy, sx, sy, z) {
-  drawBuilding(ctx, gx, gy, sx, sy, z, 0.78, 12, '#34d399', '#059669', '#065f46', false);
-  ctx.fillStyle = '#0f766e';
-  ctx.beginPath();
-  ctx.ellipse(sx - 4 * z, sy - 13 * z, 6 * z, 3.5 * z, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#a7f3d0';
-  ctx.lineWidth = Math.max(1, 1.2 * z);
-  ctx.stroke();
-}
-
-function drawBusStopShelter(ctx, sx, sy, z) {
-  ctx.fillStyle = 'rgba(250, 204, 21, 0.92)';
-  ctx.fillRect(sx - 7 * z, sy - 9 * z, 14 * z, 2.5 * z);
-  ctx.fillStyle = '#78716c';
-  ctx.fillRect(sx - 6 * z, sy - 6.5 * z, 1.2 * z, 7 * z);
-  ctx.fillRect(sx + 5 * z, sy - 6.5 * z, 1.2 * z, 7 * z);
-  ctx.fillStyle = '#3b82f6';
-  ctx.fillRect(sx + 8 * z, sy - 14 * z, 2 * z, 10 * z);
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(sx + 7 * z, sy - 16 * z, 4 * z, 4 * z);
-}
-
-function drawParkFlat(ctx, gx, gy) {
-  drawQuad(ctx, getTileCornersScreen(gx, gy, 0.92), 'rgba(74, 222, 128, 0.36)', 'rgba(134, 239, 172, 0.45)', 1);
-}
-
-function drawParkTrees(ctx, sx, sy, z, variant) {
-  const positions = [
-    { x: -7, y: -2 }, { x: 6, y: -4 }, { x: 0, y: 4 }, { x: -3, y: -7 }
-  ];
-  const count = 2 + Math.floor(variant * 3);
-  for (let i = 0; i < count && i < positions.length; i++) {
-    const p = positions[i];
-    ctx.fillStyle = '#5a3a1e';
-    ctx.fillRect(sx + p.x * z, sy + (p.y - 3) * z, 1.5 * z, 4 * z);
-    ctx.fillStyle = '#22c55e';
-    ctx.beginPath();
-    ctx.arc(sx + (p.x + 0.75) * z, sy + (p.y - 5) * z, 3.2 * z, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-function drawSchool(ctx, gx, gy, sx, sy, z) {
-  drawBuilding(ctx, gx, gy, sx, sy, z, 0.76, 18, '#fbbf24', '#d97706', '#b45309', true);
-  ctx.fillStyle = '#78716c';
-  ctx.fillRect(sx + 8 * z, sy - 25 * z, 1.2 * z, 10 * z);
-  ctx.fillStyle = '#dc2626';
-  ctx.fillRect(sx + 9.2 * z, sy - 25 * z, 5 * z, 3 * z);
-}
-
-function drawUndergroundNetwork(ctx, gx, gy, sx, sy, z, tile) {
-  const activePipe = Game.pipeActive[gy][gx];
-  const activeCable = Game.cableActive[gy][gx];
-
-  if (tile.hasPipe) {
-    ctx.strokeStyle = activePipe ? '#22d3ee' : '#0e7490';
-    ctx.lineWidth = Math.max(2.5, 4 * z);
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(sx, sy, 3.2 * z, 0, Math.PI * 2);
-    ctx.stroke();
-
-    for (const d of DIRS) {
-      const n = tileAt(gx + d.dx, gy + d.dy);
-      if (n && (n.hasPipe || n.type === T.WATER_PUMP || n.type === T.SEWAGE_PLANT)) {
-        const edgeIso = gridToIso(gx + 0.5 + d.dx * 0.5, gy + 0.5 + d.dy * 0.5);
-        const edgeScr = isoToScreen(edgeIso.x, edgeIso.y);
-        ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        ctx.lineTo(edgeScr.x, edgeScr.y);
-        ctx.stroke();
-      }
-    }
-  }
-
-  if (tile.hasCable) {
-    const offY = tile.hasPipe ? -3 * z : 0;
-    ctx.strokeStyle = activeCable ? '#facc15' : '#854d0e';
-    ctx.lineWidth = Math.max(1.8, 2.4 * z);
-    ctx.setLineDash([4 * z, 3 * z]);
-    for (const d of DIRS) {
-      const n = tileAt(gx + d.dx, gy + d.dy);
-      if (n && (n.hasCable || n.type === T.POWER_WIND || n.type === T.POWER_COAL || isZone(n.type) || isBuilding(n.type))) {
-        const edgeIso = gridToIso(gx + 0.5 + d.dx * 0.5, gy + 0.5 + d.dy * 0.5);
-        const edgeScr = isoToScreen(edgeIso.x, edgeIso.y);
-        ctx.beginPath();
-        ctx.moveTo(sx, sy + offY);
-        ctx.lineTo(edgeScr.x, edgeScr.y + offY);
-        ctx.stroke();
-      }
-    }
-    ctx.setLineDash([]);
-    ctx.fillStyle = activeCable ? '#fef08a' : '#a16207';
-    ctx.beginPath();
-    ctx.arc(sx, sy + offY, 2.2 * z, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-function drawStatusBadge(ctx, sx, sy, z, icons) {
-  if (!icons.length || z < 0.5) return;
+function drawStatusBadge(ctx, wx, wy, height, icons) {
+  const z = Game.camera.zoom;
+  if (!icons.length || z < 0.48) return;
+  const scr = worldToScreen(wx, wy);
   const text = icons.join('');
-  const padX = 5 * z;
-  const h = 15 * z;
   ctx.font = `bold ${Math.round(10 * z)}px sans-serif`;
-  const w = ctx.measureText(text).width + padX * 2;
-  const by = sy - 30 * z + Math.sin(Game.animTime * 4) * 2 * z;
+  const w = ctx.measureText(text).width + 10 * z;
+  const h = 15 * z;
+  const by = scr.y - (height + 16) * z + Math.sin(Game.animTime * 4) * 2 * z;
 
   ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
   ctx.strokeStyle = 'rgba(248, 113, 113, 0.85)';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.roundRect(sx - w * 0.5, by - h * 0.5, w, h, 4 * z);
+  ctx.roundRect(scr.x - w * 0.5, by - h * 0.5, w, h, 4 * z);
   ctx.fill();
   ctx.stroke();
 
   ctx.fillStyle = '#fca5a5';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, sx, by + 0.5 * z);
-}
-
-function drawOverlay(ctx, pts, value, mode) {
-  let color = null;
-  if (mode === 'traffic') {
-    if (value < 0.3) color = 'rgba(74, 222, 128, 0.42)';
-    else if (value < 0.7) color = 'rgba(250, 204, 21, 0.52)';
-    else color = 'rgba(239, 68, 68, 0.65)';
-  } else if (mode === 'pollution') {
-    const a = clamp(value / 100, 0, 0.72);
-    if (a > 0.02) color = `rgba(168, 85, 247, ${a})`;
-  } else if (mode === 'landvalue') {
-    const v = clamp(value / 100, 0, 1);
-    const r = Math.floor(lerp(80, 250, v));
-    const g = Math.floor(lerp(110, 215, v));
-    const b = Math.floor(lerp(220, 90, v));
-    color = `rgba(${r}, ${g}, ${b}, 0.48)`;
-  }
-  if (color) drawQuad(ctx, pts, color);
-}
-
-function drawVehicle(ctx, x, y, z, color) {
-  const w = 5 * z, h = 3 * z;
-  ctx.fillStyle = color;
-  ctx.fillRect(x - w * 0.5, y - h * 0.5, w, h);
-  ctx.fillStyle = 'rgba(255,255,255,0.75)';
-  ctx.fillRect(x - w * 0.25, y - h * 0.25, w * 0.3, h * 0.4);
+  ctx.fillText(text, scr.x, by + 0.5 * z);
 }
 
 export function render() {
@@ -520,212 +242,384 @@ export function render() {
 
   ctx.clearRect(0, 0, W, H);
 
-  const theta = Game.camera.angle + BASE_ISO_ANGLE;
-  const cosT = Math.cos(theta);
-  const sinT = Math.sin(theta);
+  // 1. CONTINUOUS TERRAIN PLATE (1440 x 1440)
+  const worldCorners = [
+    worldToScreen(0, 0),
+    worldToScreen(WORLD_SIZE, 0),
+    worldToScreen(WORLD_SIZE, WORLD_SIZE),
+    worldToScreen(0, WORLD_SIZE)
+  ];
+  drawPoly(
+    ctx,
+    worldCorners,
+    ug ? '#0c1624' : '#23753d',
+    ug ? 'rgba(56, 189, 248, 0.35)' : 'rgba(134, 239, 172, 0.25)',
+    2
+  );
 
-  const visibleTiles = [];
-  for (let y = 0; y < GRID_H; y++) {
-    for (let x = 0; x < GRID_W; x++) {
-      const centerIso = gridToIso(x + 0.5, y + 0.5);
-      const scr = isoToScreen(centerIso.x, centerIso.y);
-      if (scr.x < -TILE_W * 2 * z || scr.x > W + TILE_W * 2 * z ||
-          scr.y < -TILE_W * 3 * z || scr.y > H + TILE_W * 2 * z) {
-        continue;
-      }
-      const cx = (x + 0.5) - HALF_W;
-      const cy = (y + 0.5) - HALF_H;
-      const depth = cx * sinT + cy * cosT;
-      visibleTiles.push({ x, y, scr, depth });
-    }
+  // Subtle contour grid lines every 160m for spatial depth
+  ctx.strokeStyle = ug ? 'rgba(56, 189, 248, 0.06)' : 'rgba(255, 255, 255, 0.045)';
+  ctx.lineWidth = 1;
+  for (let g = 160; g < WORLD_SIZE; g += 160) {
+    const a = worldToScreen(g, 0), b = worldToScreen(g, WORLD_SIZE);
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    const c = worldToScreen(0, g), d = worldToScreen(WORLD_SIZE, g);
+    ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.stroke();
   }
-  visibleTiles.sort((a, b) => a.depth - b.depth);
 
+  // 2. CONTINUOUS FLOWING RIVER & SANDY BANKS
+  const cam = Game.camera;
   ctx.save();
-
-  // SPLINE RIVER BACKGROUND
-  const c = Game.camera;
-  ctx.save();
-  ctx.translate(Game.width * 0.5 + c.x, Game.height * 0.5 + c.y);
-  ctx.scale(1, c.pitch);
+  ctx.translate(W * 0.5 + cam.x, H * 0.5 + cam.y);
+  ctx.scale(1, cam.pitch);
   ctx.beginPath();
-  for (let y = -2; y <= GRID_H + 2; y += 0.5) {
-    const rx = GRID_W * 0.34 + Math.sin(y * 0.32) * 3 + Math.cos(y * 0.14) * 2;
-    const pIso = gridToIso(rx, y);
-    const pFlatX = pIso.x * c.zoom;
-    const pFlatY = (pIso.y / c.pitch) * c.zoom;
-    if (y === -2) ctx.moveTo(pFlatX, pFlatY);
-    else ctx.lineTo(pFlatX, pFlatY);
+  for (let y = 0; y <= WORLD_SIZE; y += 20) {
+    const rx = riverCenterX(y);
+    const pIso = worldToIso(rx, y);
+    const px = pIso.x * z;
+    const py = (pIso.y / cam.pitch) * z;
+    if (y === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
   }
-  ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const riverScale = UNIT_SCALE * z * 0.70710678;
 
-  ctx.strokeStyle = ug ? '#3b3328' : '#d4a574';
-  ctx.lineWidth = 4.2 * TILE_W * z * 0.707;
+  ctx.strokeStyle = ug ? '#2e2922' : '#d4a574';
+  ctx.lineWidth = 152 * riverScale;
   ctx.stroke();
 
-  ctx.strokeStyle = ug ? '#0c2442' : '#1e40af';
-  ctx.lineWidth = 2.6 * TILE_W * z * 0.707;
+  ctx.strokeStyle = ug ? '#0b2240' : '#1d4ed8';
+  ctx.lineWidth = 104 * riverScale;
   ctx.stroke();
 
-  if (!ug && z > 0.55) {
-    ctx.strokeStyle = 'rgba(147, 197, 253, 0.15)';
-    ctx.lineWidth = Math.max(1, 1.5 * z);
-    ctx.setLineDash([20 * z, 15 * z]);
-    ctx.lineDashOffset = -Game.animTime * 18 * z;
+  if (!ug && z > 0.45) {
+    ctx.strokeStyle = 'rgba(147, 197, 253, 0.22)';
+    ctx.lineWidth = Math.max(1.2, 2 * z);
+    ctx.setLineDash([22 * z, 18 * z]);
+    ctx.lineDashOffset = -Game.animTime * 24 * z;
     ctx.stroke();
     ctx.setLineDash([]);
   }
   ctx.restore();
 
-  // PASS 1: GROUND & FLAT SURFACES
-  for (const item of visibleTiles) {
-    const { x, y, scr } = item;
-    const tile = Game.map[y][x];
-    const pts = getTileCornersScreen(x, y, 1.0);
-
-    ctx.globalAlpha = ug ? 0.35 : 1.0;
-    if (tile.type !== T.WATER && tile.type !== T.SAND) {
-      const shade = 0.86 + tile.variant * 0.14;
-      const r = Math.floor((ug ? 14 : 34) * shade);
-      const g = Math.floor((ug ? 26 : 118) * shade);
-      const b = Math.floor((ug ? 38 : 60) * shade);
-      drawQuad(ctx, pts, `rgb(${r},${g},${b})`, ug ? 'rgba(56,189,248,0.08)' : 'rgba(0,0,0,0.06)', 0.5);
-    }
-
-    if (tile.hasPipe || tile.hasCable) {
-      ctx.globalAlpha = ug ? 1.0 : 0.26;
-      drawUndergroundNetwork(ctx, x, y, scr.x, scr.y, z, tile);
-    }
-    if (ug && Game.pipeActive[y][x]) {
-      ctx.globalAlpha = 0.12;
-      drawQuad(ctx, pts, '#22d3ee');
-    }
-
-    ctx.globalAlpha = ug ? 0.24 : 1.0;
-    if (isRoad(tile.type) && tile.type !== T.BUS_STOP) {
-      if (tile.type === T.ROUNDABOUT) drawRoundaboutFlat(ctx, scr.x, scr.y, z);
-      else if (tile.type === T.HIGHWAY_EXIT) drawHighwayExit(ctx, x, y, pts, z);
-      else drawRoadFlat(ctx, x, y, pts, scr.x, scr.y, z, tile);
-    } else if (tile.type === T.BUS_STOP) {
-      drawRoadFlat(ctx, x, y, pts, scr.x, scr.y, z, tile);
-    } else if (isZone(tile.type)) {
-      drawZone(ctx, x, y, tile.type, z);
-    } else if (tile.type === T.PARK) {
-      drawParkFlat(ctx, x, y);
-    }
-
-    if (Game.overlay) {
-      if (Game.overlay === 'traffic' && isRoad(tile.type)) {
-        drawOverlay(ctx, pts, tile.traffic, 'traffic');
-      } else if (Game.overlay === 'pollution') {
-        drawOverlay(ctx, pts, Game.pollution[y][x], 'pollution');
-      } else if (Game.overlay === 'landvalue') {
-        drawOverlay(ctx, pts, Game.landValue[y][x], 'landvalue');
+  // 3. DATA OVERLAY HEAT FIELDS (Pollution / Land Value)
+  if (Game.overlay === 'pollution' || Game.overlay === 'landvalue') {
+    for (let y = 60; y < WORLD_SIZE; y += 90) {
+      for (let x = 60; x < WORLD_SIZE; x += 90) {
+        const scr = worldToScreen(x, y);
+        const rad = 58 * UNIT_SCALE * z * 0.707;
+        if (Game.overlay === 'pollution') {
+          const p = getPollutionAt(x, y);
+          if (p > 2) {
+            ctx.fillStyle = `rgba(168, 85, 247, ${clamp(p / 110, 0, 0.65)})`;
+            ctx.beginPath();
+            ctx.ellipse(scr.x, scr.y, rad, rad * cam.pitch, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else {
+          const v = getLandValueAt(x, y) / 100;
+          ctx.fillStyle = `rgba(${Math.floor(lerp(70, 250, v))}, ${Math.floor(lerp(110, 215, v))}, ${Math.floor(lerp(220, 80, v))}, 0.34)`;
+          ctx.beginPath();
+          ctx.ellipse(scr.x, scr.y, rad, rad * cam.pitch, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
   }
 
-  // PASS 2: TALL OBJECTS
-  const tallObjects = [];
-  for (const item of visibleTiles) {
-    const { x, y, scr, depth } = item;
-    const tile = Game.map[y][x];
-    if (tile.type === T.TREE) tallObjects.push({ type: 'tree', x, y, scr, depth, tile });
-    else if ([T.BUILDING_R, T.BUILDING_C, T.BUILDING_I, T.POWER_WIND, T.POWER_COAL,
-              T.WATER_PUMP, T.SEWAGE_PLANT, T.SCHOOL].includes(tile.type)) {
-      tallObjects.push({ type: 'building', x, y, scr, depth, tile });
+  // 4. UNDERGROUND PIPES & CABLES
+  if (Game.utilEdges.length > 0) {
+    ctx.save();
+    ctx.globalAlpha = ug ? 1.0 : 0.28;
+    const nodeMap = new Map(Game.utilNodes.map(n => [n.id, n]));
+    for (const e of Game.utilEdges) {
+      const a = nodeMap.get(e.aId), b = nodeMap.get(e.bId);
+      if (!a || !b) continue;
+      const sa = worldToScreen(a.x, a.y), sb = worldToScreen(b.x, b.y);
+
+      if (e.kind === 'pipe' && ug) {
+        ctx.strokeStyle = e.active ? 'rgba(34, 211, 238, 0.14)' : 'rgba(14, 116, 144, 0.08)';
+        ctx.lineWidth = PIPE_COVERAGE_RADIUS * 2 * UNIT_SCALE * z * 0.707;
+        ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(sa.x, sa.y); ctx.lineTo(sb.x, sb.y); ctx.stroke();
+      }
+
+      ctx.strokeStyle = e.kind === 'pipe'
+        ? (e.active ? '#22d3ee' : '#0e7490')
+        : (e.active ? '#facc15' : '#854d0e');
+      ctx.lineWidth = Math.max(2, (e.kind === 'pipe' ? 3.5 : 2.2) * z);
+      ctx.setLineDash(e.kind === 'cable' ? [5 * z, 4 * z] : []);
+      ctx.beginPath(); ctx.moveTo(sa.x, sa.y); ctx.lineTo(sb.x, sb.y); ctx.stroke();
+      ctx.setLineDash([]);
     }
-    else if (tile.type === T.PARK) tallObjects.push({ type: 'parkTrees', x, y, scr, depth, tile });
-    else if (tile.type === T.ROAD_TREE_LOCAL || tile.type === T.ROAD_TREE_AVENUE) tallObjects.push({ type: 'roadTrees', x, y, scr, depth, tile });
-    else if (tile.type === T.BUS_STOP) tallObjects.push({ type: 'busStop', x, y, scr, depth, tile });
-    else if (tile.type === T.ROUNDABOUT) tallObjects.push({ type: 'roundaboutTrees', x, y, scr, depth, tile });
+    ctx.restore();
+  }
+
+  // 5. ROADS & ROUNDABOUTS (FLAT LAYER)
+  ctx.save();
+  ctx.globalAlpha = ug ? 0.28 : 1.0;
+  for (const seg of Game.segments) drawSegmentFlat(ctx, seg);
+  for (const node of Game.nodes) {
+    if (node.isRoundabout) drawRoundaboutFlat(ctx, node);
+  }
+  ctx.restore();
+
+  // 6. ROADSIDE LOTS (Show all empty lots when a Zone tool is active; show zoned lots always)
+  const showEmptyLots = Game.selectedTool && Game.selectedTool.zoneType;
+  ctx.save();
+  ctx.globalAlpha = ug ? 0.22 : 1.0;
+  for (const l of Game.lots) {
+    if (!l.zone && !showEmptyLots) continue;
+    const pts = getOrientedCornersScreen(l.x, l.y, l.w * 0.9, l.d * 0.9, l.angle);
+    if (!l.zone) {
+      drawPoly(ctx, pts, 'rgba(255, 255, 255, 0.08)', 'rgba(125, 211, 252, 0.32)', 1);
+    } else {
+      const fills = { R: 'rgba(74, 222, 128, 0.34)', C: 'rgba(96, 165, 250, 0.34)', I: 'rgba(250, 204, 21, 0.34)' };
+      const strokes = { R: 'rgba(74, 222, 128, 0.85)', C: 'rgba(96, 165, 250, 0.85)', I: 'rgba(250, 204, 21, 0.85)' };
+      drawPoly(ctx, pts, fills[l.zone], strokes[l.zone], Math.max(1, 1.2 * z));
+    }
+  }
+  ctx.restore();
+
+  // 7. DEPTH-SORTED 3D OBJECTS (Trees, Oriented Buildings, Vehicles)
+  const renderables = [];
+
+  for (const tr of Game.trees) {
+    renderables.push({ kind: 'tree', depth: getWorldDepth(tr.x, tr.y), tr });
+  }
+
+  for (const l of Game.lots) {
+    if (l.zone && l.level > 0) {
+      renderables.push({ kind: 'zoneBuilding', depth: getWorldDepth(l.x, l.y), l });
+    }
+  }
+
+  for (const b of Game.buildings) {
+    renderables.push({ kind: 'civicBuilding', depth: getWorldDepth(b.x, b.y), b });
+  }
+
+  // Boulevard trees along tree-lined roads
+  if (z > 0.5) {
+    for (const seg of Game.segments) {
+      const spec = ROAD_SPECS[seg.type];
+      if (!spec || !spec.trees || seg.isBridge || !seg.samples) continue;
+      const off = spec.width * 0.39;
+      for (let i = 1; i < seg.samples.length - 1; i += 2) {
+        const sp = seg.samples[i];
+        const nx = -Math.sin(sp.angle), ny = Math.cos(sp.angle);
+        for (const side of [-1, 1]) {
+          const tx = sp.x + nx * off * side;
+          const ty = sp.y + ny * off * side;
+          renderables.push({ kind: 'roadTree', depth: getWorldDepth(tx, ty), tx, ty });
+        }
+      }
+    }
   }
 
   if (!ug) {
     for (const v of Game.vehicles) {
-      let gx = lerp(v.px, v.x, v.progress) + 0.5;
-      let gy = lerp(v.py, v.y, v.progress) + 0.5;
-      if (v.inRoundabout) {
-        const orbitAngle = v.orbitStart - v.progress * Math.PI * 1.25;
-        gx = v.x + 0.5 + Math.cos(orbitAngle) * 0.28;
-        gy = v.y + 0.5 + Math.sin(orbitAngle) * 0.28;
-      }
-      const depth = (gx - HALF_W) * sinT + (gy - HALF_H) * cosT;
-      const iso = gridToIso(gx, gy);
-      const scr = isoToScreen(iso.x, iso.y);
-      tallObjects.push({ type: 'vehicle', scr, depth, v });
+      renderables.push({ kind: 'vehicle', depth: getWorldDepth(v.x, v.y), v });
     }
   }
 
-  tallObjects.sort((a, b) => a.depth - b.depth);
+  renderables.sort((a, b) => a.depth - b.depth);
 
+  ctx.save();
   ctx.globalAlpha = ug ? 0.24 : 1.0;
-  for (const obj of tallObjects) {
-    if (obj.type === 'tree') drawTree(ctx, obj.scr.x, obj.scr.y, z, obj.tile.variant);
-    else if (obj.type === 'building') {
-      const t = obj.tile;
-      if (t.type === T.BUILDING_R) drawResidential(ctx, obj.x, obj.y, obj.scr.x, obj.scr.y, z, t.level);
-      else if (t.type === T.BUILDING_C) drawCommercial(ctx, obj.x, obj.y, obj.scr.x, obj.scr.y, z, t.level);
-      else if (t.type === T.BUILDING_I) drawIndustrial(ctx, obj.x, obj.y, obj.scr.x, obj.scr.y, z, t.level);
-      else if (t.type === T.POWER_WIND) drawWindTurbine(ctx, obj.scr.x, obj.scr.y, z);
-      else if (t.type === T.POWER_COAL) drawCoalPlant(ctx, obj.x, obj.y, obj.scr.x, obj.scr.y, z);
-      else if (t.type === T.WATER_PUMP) drawWaterPump(ctx, obj.x, obj.y, obj.scr.x, obj.scr.y, z);
-      else if (t.type === T.SEWAGE_PLANT) drawSewagePlant(ctx, obj.x, obj.y, obj.scr.x, obj.scr.y, z);
-      else if (t.type === T.SCHOOL) drawSchool(ctx, obj.x, obj.y, obj.scr.x, obj.scr.y, z);
+
+  for (const item of renderables) {
+    if (item.kind === 'tree') {
+      drawTreeAt(ctx, item.tr.x, item.tr.y, item.tr.r, item.tr.variant);
+    } else if (item.kind === 'roadTree') {
+      drawTreeAt(ctx, item.tx, item.ty, 3.6, 0.7);
+    } else if (item.kind === 'zoneBuilding') {
+      const l = item.l;
+      const heights = {
+        R: [0, 14, 27, 44],
+        C: [0, 16, 32, 52],
+        I: [0, 12, 20, 29]
+      };
+      const palettes = {
+        R: [['#86efac', '#22c55e', '#16a34a'], ['#6ee7b7', '#10b981', '#059669'], ['#bbf7d0', '#4ade80', '#15803d']],
+        C: [['#93c5fd', '#3b82f6', '#2563eb'], ['#7dd3fc', '#0ea5e9', '#0284c7'], ['#bae6fd', '#38bdf8', '#0369a1']],
+        I: [['#fde68a', '#eab308', '#ca8a04'], ['#fcd34d', '#f59e0b', '#d97706'], ['#fef08a', '#facc15', '#a16207']]
+      };
+      const h = heights[l.zone][l.level] || 14;
+      const pal = palettes[l.zone][clamp(l.level - 1, 0, 2)];
+      drawOrientedBox(ctx, l.x, l.y, l.w * 0.76, l.d * 0.76, l.angle, h, pal[0], pal[1], pal[2], l.zone !== 'I' && l.level >= 2);
 
       if (!ug) {
         const alerts = [];
-        if (!hasAdjacentRoad(obj.x, obj.y)) alerts.push('🛣️');
-        if (!Game.powered[obj.y][obj.x]) alerts.push('⚡');
-        if (!Game.watered[obj.y][obj.x]) alerts.push('💧');
-        if (!Game.sewaged[obj.y][obj.x]) alerts.push('🚽');
-        if (alerts.length > 0) drawStatusBadge(ctx, obj.scr.x, obj.scr.y, z, alerts);
+        if (!l.powered) alerts.push('⚡');
+        if (!l.watered) alerts.push('💧');
+        if (!l.sewaged) alerts.push('🚽');
+        if (alerts.length > 0) drawStatusBadge(ctx, l.x, l.y, h, alerts);
       }
-    }
-    else if (obj.type === 'parkTrees') drawParkTrees(ctx, obj.scr.x, obj.scr.y, z, obj.tile.variant);
-    else if (obj.type === 'roadTrees') drawRoadTrees(ctx, obj.x, obj.y, z, obj.tile);
-    else if (obj.type === 'roundaboutTrees') drawRoundaboutTrees(ctx, obj.scr.x, obj.scr.y, z);
-    else if (obj.type === 'busStop') drawBusStopShelter(ctx, obj.scr.x, obj.scr.y, z);
-    else if (obj.type === 'vehicle') {
+    } else if (item.kind === 'civicBuilding') {
+      const b = item.b;
+      const scr = worldToScreen(b.x, b.y);
+      if (b.type === 'power_wind') {
+        ctx.fillStyle = '#e5e7eb';
+        ctx.fillRect(scr.x - 1.3 * z, scr.y - 24 * z, 2.6 * z, 24 * z);
+        const ang = Game.animTime * (Game.speed > 0 ? 2.5 : 0);
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = Math.max(1.3, 2 * z);
+        for (let i = 0; i < 3; i++) {
+          const a = ang + i * (Math.PI * 2 / 3);
+          ctx.beginPath();
+          ctx.moveTo(scr.x, scr.y - 24 * z);
+          ctx.lineTo(scr.x + Math.cos(a) * 13 * z, scr.y - 24 * z + Math.sin(a) * 13 * z);
+          ctx.stroke();
+        }
+      } else if (b.type === 'power_coal') {
+        drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#78716c', '#57534e', '#44403c', false);
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(scr.x - 6 * z, scr.y - 36 * z, 4 * z, 14 * z);
+        ctx.fillRect(scr.x + 4 * z, scr.y - 36 * z, 4 * z, 14 * z);
+      } else if (b.type === 'water_pump') {
+        drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#60a5fa', '#2563eb', '#1e40af', false);
+      } else if (b.type === 'sewage_plant') {
+        drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#34d399', '#059669', '#065f46', false);
+      } else if (b.type === 'park') {
+        const pts = getOrientedCornersScreen(b.x, b.y, b.w, b.d, b.angle);
+        drawPoly(ctx, pts, 'rgba(74, 222, 128, 0.42)', 'rgba(134, 239, 172, 0.7)', 1.2);
+        drawTreeAt(ctx, b.x - 8, b.y - 5, 5.5, 0.3);
+        drawTreeAt(ctx, b.x + 8, b.y + 4, 6.2, 0.8);
+      } else if (b.type === 'school') {
+        drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#fbbf24', '#d97706', '#b45309', true);
+        if (!ug) {
+          const alerts = [];
+          if (!b.powered) alerts.push('⚡');
+          if (!b.watered) alerts.push('💧');
+          if (!b.sewaged) alerts.push('🚽');
+          if (alerts.length > 0) drawStatusBadge(ctx, b.x, b.y, b.h, alerts);
+        }
+      } else if (b.type === 'bus_stop') {
+        drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#facc15', '#3b82f6', '#1d4ed8', false);
+      }
+    } else if (item.kind === 'vehicle') {
       ctx.globalAlpha = 1.0;
-      drawVehicle(ctx, obj.scr.x, obj.scr.y, z, obj.v.color);
+      drawOrientedBox(ctx, item.v.x, item.v.y, 9, 5, item.v.angle, 3.2, item.v.color, item.v.color, '#1e293b', false);
       ctx.globalAlpha = ug ? 0.24 : 1.0;
     }
   }
+  ctx.restore();
 
-  // PASS 3: HIGHLIGHTS & HOVERS
+  // 8. LIVE BLUEPRINT PREVIEWS & INTERSECTION HIGHLIGHTS
+  ctx.save();
   ctx.globalAlpha = 1.0;
-  if (Game.selectedTool && Game.selectedTool.id === 'roundabout') {
-    for (const item of visibleTiles) {
-      if (isRoadIntersection(item.x, item.y)) {
-        const pulse = 0.32 + 0.15 * Math.sin(Game.animTime * 5);
-        drawQuad(ctx, getTileCornersScreen(item.x, item.y, 0.96), `rgba(56, 189, 248, ${pulse})`, 'rgba(250, 204, 21, 0.95)', Math.max(1.5, 2 * z));
+
+  // Highlight candidate intersections when Roundabout tool is active
+  if (Game.selectedTool && Game.selectedTool.special === 'roundabout') {
+    const pulse = 0.4 + 0.2 * Math.sin(Game.animTime * 5);
+    for (const n of Game.nodes) {
+      if (!n.isRoundabout && getConnectedSegments(n.id).length >= 2) {
+        const scr = worldToScreen(n.x, n.y);
+        const rx = ROUNDABOUT_RADIUS * UNIT_SCALE * z * 0.707;
+        ctx.strokeStyle = `rgba(250, 204, 21, ${pulse + 0.3})`;
+        ctx.fillStyle = `rgba(56, 189, 248, ${pulse * 0.6})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(scr.x, scr.y, rx, rx * cam.pitch, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
       }
     }
   }
 
-  if (Game.selectedTool && Game.lastPointer) {
-    const g = screenToGrid(Game.lastPointer.x, Game.lastPointer.y);
-    if (inBounds(g.gx, g.gy)) {
-      const tool = Game.selectedTool;
-      const previewRadius = tool.underground === 'pipe' ? PIPE_COVERAGE_RADIUS : (tool.radius || 0);
-      if (previewRadius > 0) {
-        for (let dy = -previewRadius; dy <= previewRadius; dy++) {
-          for (let dx = -previewRadius; dx <= previewRadius; dx++) {
-            const nx = g.gx + dx, ny = g.gy + dy;
-            if (inBounds(nx, ny) && Math.hypot(dx, dy) <= previewRadius) {
-              drawQuad(ctx, getTileCornersScreen(nx, ny, 0.95), 'rgba(34, 211, 238, 0.18)');
-            }
-          }
+  // Live Road Blueprint Preview
+  if (Game.draftRoad && Game.draftRoad.points.length > 0 && Game.selectedTool && Game.selectedTool.roadType) {
+    const pts = Game.draftRoad.points;
+    const hov = Game.draftRoad.hover || pts[pts.length - 1];
+    const spec = ROAD_SPECS[Game.selectedTool.roadType] || ROAD_SPECS.road_local;
+    const pxW = spec.width * UNIT_SCALE * z * 0.70710678;
+
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
+    ctx.lineWidth = pxW;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+
+    let totalLen = 0;
+    if (Game.roadDrawMode === 'curved' && pts.length === 2) {
+      for (let i = 0; i <= 20; i++) {
+        const bp = evalQuadBezier(pts[0], pts[1], hov, i / 20);
+        const sc = worldToScreen(bp.x, bp.y);
+        if (i === 0) ctx.moveTo(sc.x, sc.y);
+        else ctx.lineTo(sc.x, sc.y);
+      }
+      totalLen = Math.hypot(hov.x - pts[0].x, hov.y - pts[0].y);
+    } else if (Game.roadDrawMode === 'freehand' && pts.length > 1) {
+      for (let i = 0; i < pts.length; i++) {
+        const sc = worldToScreen(pts[i].x, pts[i].y);
+        if (i === 0) ctx.moveTo(sc.x, sc.y);
+        else {
+          ctx.lineTo(sc.x, sc.y);
+          totalLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
         }
       }
-
-      const ok = tool.id === 'query' ? true : canPlaceTool(g.gx, g.gy, tool);
-      const fill = ok ? 'rgba(125, 211, 252, 0.38)' : 'rgba(239, 68, 68, 0.38)';
-      const border = ok ? 'rgba(125, 211, 252, 0.95)' : 'rgba(239, 68, 68, 0.95)';
-      drawQuad(ctx, getTileCornersScreen(g.gx, g.gy, 0.98), fill, border, 1.5);
+    } else {
+      const s0 = worldToScreen(pts[0].x, pts[0].y);
+      const s1 = worldToScreen(hov.x, hov.y);
+      ctx.moveTo(s0.x, s0.y);
+      ctx.lineTo(s1.x, s1.y);
+      totalLen = Math.hypot(hov.x - pts[0].x, hov.y - pts[0].y);
     }
+    ctx.stroke();
+
+    // Blueprint cost & length badge near cursor
+    const hScr = worldToScreen(hov.x, hov.y);
+    const estCost = Math.max(25, Math.round((totalLen / 40) * spec.costPerUnit * 40));
+    ctx.fillStyle = 'rgba(10, 15, 28, 0.9)';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(hScr.x + 12, hScr.y - 26, 94, 22, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${Math.round(totalLen)}m · $${estCost}`, hScr.x + 18, hScr.y - 15);
+  }
+
+  // Live Underground Pipe/Cable Preview
+  if (Game.draftUtil && Game.draftUtil.start && Game.draftUtil.end) {
+    const sa = worldToScreen(Game.draftUtil.start.x, Game.draftUtil.start.y);
+    const sb = worldToScreen(Game.draftUtil.end.x, Game.draftUtil.end.y);
+    ctx.strokeStyle = Game.selectedTool?.underground === 'pipe' ? '#22d3ee' : '#facc15';
+    ctx.lineWidth = 3 * z;
+    ctx.setLineDash([6 * z, 4 * z]);
+    ctx.beginPath(); ctx.moveTo(sa.x, sa.y); ctx.lineTo(sb.x, sb.y); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Cursor / Hover Ring & Radius Preview
+  if (Game.lastWorldPointer && Game.selectedTool) {
+    const wp = Game.lastWorldPointer;
+    const tool = Game.selectedTool;
+    const hov = Game.draftRoad?.hover || wp;
+    const scr = worldToScreen(hov.x, hov.y);
+
+    const previewRad = tool.underground === 'pipe' ? PIPE_COVERAGE_RADIUS : (tool.radius || 0);
+    if (previewRad > 0) {
+      const rx = previewRad * UNIT_SCALE * z * 0.707;
+      ctx.fillStyle = 'rgba(34, 211, 238, 0.14)';
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.6)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(scr.x, scr.y, rx, rx * cam.pitch, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = hov.snapType === 'node' ? '#facc15' : '#38bdf8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(scr.x, scr.y, hov.snapType ? 8 : 5, 0, Math.PI * 2);
+    ctx.stroke();
   }
 
   ctx.restore();

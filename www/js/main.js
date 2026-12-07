@@ -1,5 +1,5 @@
 import { Game, loadGame } from './core/state.js';
-import { generateMap, updateRoadConnections } from './world/map.js';
+import { initWorld, rebuildAllSamplesAndLots } from './world/roads.js';
 import { updateUtilities } from './sim/utilities.js';
 import { simulate, updateDemographics, updateVehiclesSmooth } from './sim/simulation.js';
 import { render } from './render/renderer.js';
@@ -13,9 +13,9 @@ import { initUpdater, triggerSubtleHaptic } from './ui/updater.js';
 function registerHooks() {
   Game.hooks.updateHUD = updateHUD;
   Game.hooks.updateUtilities = updateUtilities;
-  Game.hooks.updateRoadConnections = updateRoadConnections;
   Game.hooks.updateDemographics = updateDemographics;
-  Game.hooks.generateMap = generateMap;
+  Game.hooks.initWorld = initWorld;
+  Game.hooks.rebuildAllSamplesAndLots = rebuildAllSamplesAndLots;
   Game.hooks.showToast = showToast;
   Game.hooks.showQueryInfo = showQueryInfo;
   Game.hooks.activatePanMode = activatePanMode;
@@ -67,13 +67,13 @@ function init() {
   window.addEventListener('resize', resize);
   window.addEventListener('orientationchange', () => setTimeout(resize, 200));
 
-  generateMap();
+  initWorld();
   const loaded = loadGame();
-  if (loaded) showToast('Saxlanılmış şəhər yükləndi');
+  if (loaded) showToast('Saxlanılmış vektor şəhər yükləndi');
 
   Game.camera.x = 0;
-  Game.camera.y = 30;
-  Game.camera.zoom = 0.95;
+  Game.camera.y = 20;
+  Game.camera.zoom = 0.92;
 
   updateUtilities();
   updateDemographics();

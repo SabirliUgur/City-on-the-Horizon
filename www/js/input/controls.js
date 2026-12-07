@@ -1,7 +1,10 @@
 import { MIN_ZOOM, MAX_ZOOM, MIN_PITCH, MAX_PITCH } from '../core/config.js';
-import { Game, clamp, inBounds } from '../core/state.js';
-import { screenToGrid, zoomAtPoint, updateCameraHUD } from '../render/camera.js';
-import { placeTool } from '../world/map.js';
+import { Game, clamp } from '../core/state.js';
+import { screenToWorld, zoomAtPoint, updateCameraHUD } from '../render/camera.js';
+import {
+  snapRoadPoint, buildRoadSegment, tryUpgradeToRoundabout,
+  paintZoneBrush, placeCivicBuilding, buildUtilityLine, bulldozeAt
+} from '../world/roads.js';
 
 export function applyDeviceMode(mode, notify = false) {
   Game.deviceMode = mode === 'mobile' ? 'mobile' : 'pc';
@@ -27,12 +30,12 @@ export function applyDeviceMode(mode, notify = false) {
       <li><span>Klaviatura ilə döndər / əy</span><span class="kbd">Q / E · R / F</span></li>
       <li><span>Yaxınlaşdır / Uzaqlaşdır</span><span class="kbd">Siçan Təkəri</span></li>
       <li><span>Yeraltı boru və kabel görünüşü</span><span class="kbd">U</span></li>
-      <li><span>Aləti ləğv et (Hərəkət rejimi)</span><span class="kbd">Esc</span></li>
+      <li><span>Aləti və ya əyri yolu ləğv et</span><span class="kbd">Esc</span></li>
     `;
   } else {
     guide.innerHTML = `
       <li><span>Xəritəni sürüşdür (Hərəkət rejimi)</span><span class="kbd">1 Barmaq Sürüşdür</span></li>
-      <li><span>Ardıcıl yol və ya boru çək</span><span class="kbd">Alət + 1 Barmaq</span></li>
+      <li><span>Düz / Əyri / Sərbəst yol çək</span><span class="kbd">Alət + 1 Barmaq</span></li>
       <li><span>Yaxınlaşdır / Uzaqlaşdır</span><span class="kbd">2 Barmaq Pinch</span></li>
       <li><span>360° döndər və baxış bucağını əy</span><span class="kbd">2 Barmaq Çevir / Əy</span></li>
       <li><span>Sürətli 45° döndər və əymə</span><span class="kbd">↻ və 📐 düymələri</span></li>
@@ -95,11 +98,15 @@ export function setupInput() {
 
   window.addEventListener('keydown', e => {
     if (document.activeElement && ['TEXTAREA', 'INPUT'].includes(document.activeElement.tagName)) return;
-
     Game.keysPressed.add(e.code);
 
     if (e.code === 'Escape') {
-      Game.hooks.activatePanMode();
+      if (Game.draftRoad) {
+        Game.draftRoad = null;
+        Game.hooks.showToast('Yol çəkilişi ləğv edildi');
+      } else {
+        Game.hooks.activatePanMode();
+      }
     } else if (e.code === 'KeyU') {
       Game.hooks.toggleUndergroundMode();
     } else if (e.code === 'Digit1') {
@@ -114,10 +121,7 @@ export function setupInput() {
     }
   });
 
-  window.addEventListener('keyup', e => {
-    Game.keysPressed.delete(e.code);
-  });
-
+  window.addEventListener('keyup', e => Game.keysPressed.delete(e.code));
   window.addEventListener('blur', () => Game.keysPressed.clear());
   document.addEventListener('gesturestart', e => e.preventDefault());
   document.addEventListener('touchmove', e => {
@@ -129,8 +133,12 @@ function onPointerDown(e) {
   e.preventDefault();
   Game.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   Game.lastPointer = { x: e.clientX, y: e.clientY };
+  const wp = screenToWorld(e.clientX, e.clientY);
+  Game.lastWorldPointer = wp;
 
+  // PC Right-click or Ctrl+Click -> Rotate & Tilt
   if (Game.deviceMode === 'pc' && (e.button === 2 || (e.button === 0 && e.ctrlKey))) {
+    if (Game.draftRoad) { Game.draftRoad = null; return; }
     Game.isRotating = true;
     Game.rotateStartMouse = { x: e.clientX, y: e.clientY };
     Game.rotateStartAngle = Game.camera.angle;
@@ -138,6 +146,7 @@ function onPointerDown(e) {
     return;
   }
 
+  // PC Middle-click -> Pan
   if (Game.deviceMode === 'pc' && e.button === 1) {
     Game.isPanning = true;
     Game.pointerStart = { x: e.clientX, y: e.clientY };
@@ -147,26 +156,50 @@ function onPointerDown(e) {
 
   if (Game.pointers.size === 1) {
     Game.isPanning = false;
-    Game.isBuilding = false;
     Game.pointerStart = { x: e.clientX, y: e.clientY };
     Game.dragStartCam = { x: Game.camera.x, y: Game.camera.y };
+    const tool = Game.selectedTool;
 
-    if (!Game.selectedTool) {
+    if (!tool) {
       Game.isPanning = true;
-    } else if (Game.selectedTool.id === 'query') {
-      const g = screenToGrid(e.clientX, e.clientY);
-      if (inBounds(g.gx, g.gy)) Game.hooks.showQueryInfo(g.gx, g.gy);
+    } else if (tool.id === 'query') {
+      Game.hooks.showQueryInfo(wp.x, wp.y);
       Game.isPanning = true;
-    } else {
-      const g = screenToGrid(e.clientX, e.clientY);
-      if (inBounds(g.gx, g.gy)) {
-        if (placeTool(g.gx, g.gy, Game.selectedTool, null)) {
-          Game.isBuilding = true;
-          Game.lastBuildTile = { x: g.gx, y: g.gy };
+    } else if (tool.special === 'roundabout') {
+      tryUpgradeToRoundabout(wp.x, wp.y);
+    } else if (tool.roadType) {
+      const snapped = snapRoadPoint(wp.x, wp.y, Game.draftRoad?.points[0] || null);
+      if (Game.roadDrawMode === 'curved') {
+        if (!Game.draftRoad) {
+          Game.draftRoad = { points: [snapped], hover: snapped };
+          Game.hooks.showToast('〰️ 2-ci nöqtəyə (əyilmə zirvəsi) toxunun');
+        } else if (Game.draftRoad.points.length === 1) {
+          Game.draftRoad.points.push(snapped);
+          Game.hooks.showToast('〰️ 3-cü nöqtəyə (son nöqtə) toxunun');
+        } else {
+          buildRoadSegment(Game.draftRoad.points[0], Game.draftRoad.points[1], snapped, tool.roadType);
+          Game.draftRoad = null;
         }
+      } else {
+        Game.draftRoad = { points: [snapped], hover: snapped };
       }
+    } else if (tool.zoneType) {
+      Game.isBuilding = true;
+      paintZoneBrush(wp.x, wp.y, tool.zoneType);
+    } else if (tool.buildingType) {
+      placeCivicBuilding(wp.x, wp.y, tool.buildingType);
+    } else if (tool.underground) {
+      Game.draftUtil = { start: wp, end: wp };
+    } else if (tool.id === 'bulldoze') {
+      Game.isBuilding = true;
+      bulldozeAt(wp.x, wp.y);
     }
   } else if (Game.pointers.size === 2) {
+    Game.draftRoad = null;
+    Game.draftUtil = null;
+    Game.isBuilding = false;
+    Game.isPanning = false;
+
     const pts = Array.from(Game.pointers.values());
     Game.pinchStartDist = Math.max(10, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
     Game.pinchStartZoom = Game.camera.zoom;
@@ -180,13 +213,25 @@ function onPointerDown(e) {
       x: (midX - Game.width * 0.5 - Game.camera.x) / Game.camera.zoom,
       y: (midY - Game.height * 0.5 - Game.camera.y) / Game.camera.zoom
     };
-    Game.isBuilding = false;
-    Game.isPanning = false;
   }
 }
 
 function onPointerMove(e) {
   Game.lastPointer = { x: e.clientX, y: e.clientY };
+  const wp = screenToWorld(e.clientX, e.clientY);
+  Game.lastWorldPointer = wp;
+
+  if (Game.draftRoad && Game.selectedTool?.roadType) {
+    const anchor = Game.draftRoad.points[Game.draftRoad.points.length - 1];
+    const snapped = snapRoadPoint(wp.x, wp.y, anchor);
+    Game.draftRoad.hover = snapped;
+    if (Game.roadDrawMode === 'freehand' && Game.pointers.has(e.pointerId)) {
+      if (Math.hypot(snapped.x - anchor.x, snapped.y - anchor.y) > 45) {
+        Game.draftRoad.points.push(snapped);
+      }
+    }
+  }
+
   if (!Game.pointers.has(e.pointerId)) return;
   Game.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
@@ -200,18 +245,16 @@ function onPointerMove(e) {
   }
 
   if (Game.pointers.size === 1) {
+    const tool = Game.selectedTool;
     if (Game.isPanning && Game.dragStartCam && Game.pointerStart) {
       Game.camera.x = Game.dragStartCam.x + (e.clientX - Game.pointerStart.x);
       Game.camera.y = Game.dragStartCam.y + (e.clientY - Game.pointerStart.y);
-    } else if (Game.selectedTool && Game.selectedTool.id !== 'query' && Game.selectedTool.id !== 'roundabout') {
-      const g = screenToGrid(e.clientX, e.clientY);
-      if (inBounds(g.gx, g.gy)) {
-        if (!Game.lastBuildTile || Game.lastBuildTile.x !== g.gx || Game.lastBuildTile.y !== g.gy) {
-          if (placeTool(g.gx, g.gy, Game.selectedTool, Game.lastBuildTile)) {
-            Game.lastBuildTile = { x: g.gx, y: g.gy };
-          }
-        }
-      }
+    } else if (Game.isBuilding && tool?.zoneType) {
+      paintZoneBrush(wp.x, wp.y, tool.zoneType);
+    } else if (Game.isBuilding && tool?.id === 'bulldoze') {
+      bulldozeAt(wp.x, wp.y);
+    } else if (Game.draftUtil) {
+      Game.draftUtil.end = wp;
     }
   } else if (Game.pointers.size === 2 && Game.pinchMidWorld) {
     const pts = Array.from(Game.pointers.values());
@@ -236,19 +279,43 @@ function onPointerMove(e) {
 function onPointerUp(e) {
   Game.pointers.delete(e.pointerId);
   if (Game.pointers.size === 0) {
-    if (Game.isPanning && Game.pointerStart && !Game.selectedTool) {
-      const moved = Math.hypot(e.clientX - Game.pointerStart.x, e.clientY - Game.pointerStart.y);
-      if (moved < 8) {
-        const g = screenToGrid(e.clientX, e.clientY);
-        if (inBounds(g.gx, g.gy)) Game.hooks.showQueryInfo(g.gx, g.gy);
+    const wp = screenToWorld(e.clientX, e.clientY);
+    const tool = Game.selectedTool;
+
+    if (Game.draftRoad && tool?.roadType) {
+      if (Game.roadDrawMode === 'straight') {
+        const endPt = snapRoadPoint(wp.x, wp.y, Game.draftRoad.points[0]);
+        buildRoadSegment(Game.draftRoad.points[0], null, endPt, tool.roadType);
+        Game.draftRoad = null;
+      } else if (Game.roadDrawMode === 'freehand') {
+        const pts = Game.draftRoad.points;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const ctrl = i + 2 < pts.length
+            ? { x: (pts[i].x + pts[i + 1].x) * 0.5, y: (pts[i].y + pts[i + 1].y) * 0.5 }
+            : null;
+          buildRoadSegment(pts[i], ctrl, pts[i + 1], tool.roadType);
+        }
+        Game.draftRoad = null;
       }
     }
+
+    if (Game.draftUtil && tool?.underground) {
+      buildUtilityLine(Game.draftUtil.start, wp, tool.underground);
+      Game.draftUtil = null;
+    }
+
+    if (Game.isPanning && Game.pointerStart && !tool) {
+      const moved = Math.hypot(e.clientX - Game.pointerStart.x, e.clientY - Game.pointerStart.y);
+      if (moved < 8) {
+        Game.hooks.showQueryInfo(wp.x, wp.y);
+      }
+    }
+
     Game.isPanning = false;
     Game.isRotating = false;
     Game.isBuilding = false;
     Game.dragStartCam = null;
     Game.rotateStartMouse = null;
-    Game.lastBuildTile = null;
     Game.pinchMidWorld = null;
   }
 }

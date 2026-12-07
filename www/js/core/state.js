@@ -1,4 +1,4 @@
-import { GRID_W, GRID_H, DEFAULT_PITCH, T, DIRS } from './config.js';
+import { WORLD_SIZE, DEFAULT_PITCH, ROAD_SPECS } from './config.js';
 
 export const Game = {
   canvas: null,
@@ -9,7 +9,7 @@ export const Game = {
   camera: {
     x: 0,
     y: 0,
-    zoom: 0.95,
+    zoom: 0.92,
     angle: 0,
     pitch: DEFAULT_PITCH
   },
@@ -17,7 +17,17 @@ export const Game = {
   deviceMode: 'pc',
   keysPressed: new Set(),
 
-  map: [],
+  // Continuous Vector World Entities
+  nextId: 1,
+  nodes: [],      // { id, x, y, isRoundabout }
+  segments: [],   // { id, startId, endId, ctrlX, ctrlY, type, traffic, samples, length, isBridge }
+  lots: [],       // { id, segId, side, x, y, angle, w, d, zone, level, powered, watered, sewaged, variant }
+  buildings: [],  // { id, type, x, y, angle, w, d, h, powered, watered, sewaged }
+  trees: [],      // { x, y, r, variant }
+  utilNodes: [],  // { id, x, y }
+  utilEdges: [],  // { id, aId, bId, kind: 'pipe'|'cable', active }
+  vehicles: [],
+
   tick: 0,
   animTime: 0,
   lastFrameTime: 0,
@@ -44,25 +54,21 @@ export const Game = {
 
   demand: { R: 55, C: 50, I: 50 },
 
-  pollution: [],
-  landValue: [],
-  powered: [],
-  watered: [],
-  sewaged: [],
-  pipeActive: [],
-  cableActive: [],
-
-  vehicles: [],
-
   selectedTool: null,
   selectedCategory: 'roads',
+  roadDrawMode: 'straight', // 'straight' | 'curved' | 'freehand'
+  snapEnabled: true,
   overlay: null,
   undergroundMode: false,
 
+  // Drawing / Gesture State
+  draftRoad: null, // { points: [{x, y}], hover: {x, y, snapType} }
+  draftUtil: null, // { start: {x, y}, end: {x, y} }
   isPanning: false,
   isRotating: false,
   isBuilding: false,
   lastPointer: null,
+  lastWorldPointer: null,
   pointerStart: null,
   dragStartCam: null,
   rotateStartMouse: null,
@@ -76,16 +82,15 @@ export const Game = {
   pinchStartMidY: 0,
   pinchCamStartPitch: DEFAULT_PITCH,
   pinchMidWorld: null,
-  lastBuildTile: null,
 
-  saveKey: 'cityOnHorizon_v1_4',
+  saveKey: 'cityOnHorizon_v2_2_vector',
 
   hooks: {
     updateHUD: () => {},
     updateUtilities: () => {},
-    updateRoadConnections: () => {},
     updateDemographics: () => {},
-    generateMap: () => {},
+    initWorld: () => {},
+    rebuildAllSamplesAndLots: () => {},
     showToast: () => {},
     showQueryInfo: () => {},
     activatePanMode: () => {},
@@ -95,6 +100,7 @@ export const Game = {
   }
 };
 
+export function genId() { return Game.nextId++; }
 export function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 export function lerp(a, b, t) { return a + (b - a) * t; }
 export function rnd(a, b) { return a + Math.random() * (b - a); }
@@ -106,91 +112,148 @@ export function fmtMoney(n) {
   return (n < 0 ? '-' : '') + '$' + s;
 }
 
-export function inBounds(x, y) { return x >= 0 && y >= 0 && x < GRID_W && y < GRID_H; }
-export function tileAt(x, y) { return inBounds(x, y) ? Game.map[y][x] : null; }
-
-export function isRoad(t) {
-  return t === T.ROAD_LOCAL || t === T.ROAD_AVENUE || t === T.ROAD_ONEWAY ||
-         t === T.ROAD_TREE_LOCAL || t === T.ROAD_TREE_AVENUE ||
-         t === T.ROUNDABOUT || t === T.HIGHWAY_EXIT || t === T.BUS_STOP;
+export function inWorldBounds(x, y, margin = 20) {
+  return x >= margin && y >= margin && x <= WORLD_SIZE - margin && y <= WORLD_SIZE - margin;
 }
 
-export function isStandardRoad(t) {
-  return t === T.ROAD_LOCAL || t === T.ROAD_AVENUE || t === T.ROAD_ONEWAY ||
-         t === T.ROAD_TREE_LOCAL || t === T.ROAD_TREE_AVENUE;
+// Organic continuous river centerline X(y)
+export function riverCenterX(y) {
+  return WORLD_SIZE * 0.34 + Math.sin(y * 0.008) * 110 + Math.cos(y * 0.0035) * 75;
 }
 
-export function countRoadNeighbors(x, y) {
-  let count = 0;
-  for (const d of DIRS) {
-    const n = tileAt(x + d.dx, y + d.dy);
-    if (n && isRoad(n.type)) count++;
+export function getRiverDist(x, y) {
+  return Math.abs(x - riverCenterX(y));
+}
+
+export function isWaterAt(x, y) {
+  return getRiverDist(x, y) < 52;
+}
+
+export function isSandAt(x, y) {
+  const d = getRiverDist(x, y);
+  return d >= 52 && d < 78;
+}
+
+export function distPointToSegment(px, py, ax, ay, bx, by) {
+  const vx = bx - ax, vy = by - ay;
+  const wx = px - ax, wy = py - ay;
+  const lenSq = vx * vx + vy * vy;
+  const t = lenSq > 0.0001 ? clamp((wx * vx + wy * vy) / lenSq, 0, 1) : 0;
+  const cx = ax + t * vx, cy = ay + t * vy;
+  return { dist: Math.hypot(px - cx, py - cy), x: cx, y: cy, t };
+}
+
+export function getNodeById(id) {
+  return Game.nodes.find(n => n.id === id) || null;
+}
+
+export function getConnectedSegments(nodeId) {
+  return Game.segments.filter(s => s.startId === nodeId || s.endId === nodeId);
+}
+
+export function getPollutionAt(x, y) {
+  let p = 0;
+  for (const b of Game.buildings) {
+    if (b.type === 'power_coal') {
+      const d = Math.hypot(x - b.x, y - b.y);
+      if (d < 220) p += 85 * (1 - d / 220);
+    } else if (b.type === 'sewage_plant') {
+      const d = Math.hypot(x - b.x, y - b.y);
+      if (d < 170) p += 40 * (1 - d / 170);
+    } else if (b.type === 'park') {
+      const d = Math.hypot(x - b.x, y - b.y);
+      if (d < 160) p -= 28 * (1 - d / 160);
+    }
   }
-  return count;
-}
-
-export function isRoadIntersection(x, y) {
-  const tile = tileAt(x, y);
-  if (!tile || !isStandardRoad(tile.type)) return false;
-  return countRoadNeighbors(x, y) >= 2;
-}
-
-export function isZone(t) { return t === T.ZONE_R || t === T.ZONE_C || t === T.ZONE_I; }
-export function isBuilding(t) { return t === T.BUILDING_R || t === T.BUILDING_C || t === T.BUILDING_I; }
-export function isEmptyBuildable(t) { return t === T.GRASS || t === T.TREE || t === T.SAND; }
-
-export function hasAdjacentRoad(x, y) {
-  for (const d of DIRS) {
-    const t = tileAt(x + d.dx, y + d.dy);
-    if (t && isRoad(t.type)) return true;
+  for (const l of Game.lots) {
+    if (l.zone === 'I' && l.level > 0) {
+      const d = Math.hypot(x - l.x, y - l.y);
+      if (d < 150) p += 18 * l.level * (1 - d / 150);
+    }
   }
-  return false;
+  for (const s of Game.segments) {
+    const spec = ROAD_SPECS[s.type];
+    if (spec && spec.trees && s.samples && s.samples.length > 0) {
+      const mid = s.samples[Math.floor(s.samples.length * 0.5)];
+      const d = Math.hypot(x - mid.x, y - mid.y);
+      if (d < 110) p -= 12 * (1 - d / 110);
+    }
+  }
+  return clamp(p, 0, 100);
+}
+
+export function getLandValueAt(x, y) {
+  let v = 50;
+  const rDist = getRiverDist(x, y);
+  if (rDist >= 60 && rDist < 180) v += 14 * (1 - (rDist - 60) / 120);
+
+  for (const b of Game.buildings) {
+    if (b.type === 'park') {
+      const d = Math.hypot(x - b.x, y - b.y);
+      if (d < 160) v += 24 * (1 - d / 160);
+    } else if (b.type === 'school') {
+      const d = Math.hypot(x - b.x, y - b.y);
+      if (d < 240) v += 14 * (1 - d / 240);
+    }
+  }
+  for (const s of Game.segments) {
+    const spec = ROAD_SPECS[s.type];
+    if (spec && spec.trees && s.samples && s.samples.length > 0) {
+      const mid = s.samples[Math.floor(s.samples.length * 0.5)];
+      const d = Math.hypot(x - mid.x, y - mid.y);
+      if (d < 120) v += 12 * (1 - d / 120);
+    }
+  }
+  v -= getPollutionAt(x, y) * 0.45;
+  return clamp(v, 0, 100);
 }
 
 export function serializeCity() {
-  const data = {
-    v: 3,
+  return JSON.stringify({
+    v: 4,
+    nextId: Game.nextId,
     tick: Game.tick,
     money: Game.money,
     taxRate: Game.taxRate,
-    map: []
-  };
-  for (let y = 0; y < GRID_H; y++) {
-    const row = [];
-    for (let x = 0; x < GRID_W; x++) {
-      const t = Game.map[y][x];
-      row.push([t.type, t.level, t.roadConn, t.hasPipe ? 1 : 0, t.hasCable ? 1 : 0, t.roadDir || 0]);
-    }
-    data.map.push(row);
-  }
-  return JSON.stringify(data);
+    nodes: Game.nodes,
+    segments: Game.segments.map(s => ({
+      id: s.id, startId: s.startId, endId: s.endId,
+      ctrlX: s.ctrlX, ctrlY: s.ctrlY, type: s.type
+    })),
+    zonedLots: Game.lots.filter(l => l.zone).map(l => ({
+      segId: l.segId, side: l.side, idx: l.idx, zone: l.zone, level: l.level
+    })),
+    buildings: Game.buildings,
+    utilNodes: Game.utilNodes,
+    utilEdges: Game.utilEdges
+  });
 }
 
 export function deserializeCity(raw) {
   const data = JSON.parse(raw);
-  if (!data || ![1, 2, 3].includes(data.v) || !Array.isArray(data.map)) {
-    throw new Error('Yanlış yaddaş formatı');
+  if (!data || data.v !== 4 || !Array.isArray(data.nodes)) {
+    throw new Error('Yanlış v4 vektor yaddaş formatı');
   }
+  Game.nextId = data.nextId || 100;
   Game.tick = data.tick || 0;
   Game.money = typeof data.money === 'number' ? data.money : 50000;
   Game.taxRate = data.taxRate || 10;
+
   const slider = document.getElementById('taxSlider');
   const taxVal = document.getElementById('taxVal');
   if (slider) slider.value = Game.taxRate;
   if (taxVal) taxVal.textContent = Game.taxRate + '%';
 
-  for (let y = 0; y < GRID_H; y++) {
-    for (let x = 0; x < GRID_W; x++) {
-      const r = data.map[y][x];
-      Game.map[y][x].type = r[0];
-      Game.map[y][x].level = r[1];
-      Game.map[y][x].roadConn = r[2];
-      Game.map[y][x].hasPipe = Boolean(r[3]);
-      Game.map[y][x].hasCable = Boolean(r[4]);
-      Game.map[y][x].roadDir = r[5] || 0;
-    }
-  }
-  Game.hooks.updateRoadConnections();
+  Game.nodes = data.nodes || [];
+  Game.segments = (data.segments || []).map(s => ({
+    ...s, traffic: 0, samples: [], length: 0, isBridge: false
+  }));
+  Game.buildings = data.buildings || [];
+  Game.utilNodes = data.utilNodes || [];
+  Game.utilEdges = data.utilEdges || [];
+  Game.vehicles = [];
+
+  Game.hooks.rebuildAllSamplesAndLots(data.zonedLots || []);
   Game.hooks.updateUtilities();
   Game.hooks.updateDemographics();
   Game.hooks.updateHUD();
@@ -218,17 +281,20 @@ export function loadGame() {
 
 export function resetGame() {
   localStorage.removeItem(Game.saveKey);
-  Game.hooks.generateMap();
+  Game.nextId = 1;
   Game.money = 50000;
   Game.tick = 0;
   Game.taxRate = 10;
   Game.vehicles = [];
+  Game.draftRoad = null;
+  Game.draftUtil = null;
   const slider = document.getElementById('taxSlider');
   const taxVal = document.getElementById('taxVal');
   if (slider) slider.value = 10;
   if (taxVal) taxVal.textContent = '10%';
+  Game.hooks.initWorld();
   Game.hooks.updateUtilities();
   Game.hooks.updateDemographics();
   Game.hooks.updateHUD();
-  Game.hooks.showToast('Yeni şəhər başlatıldı');
+  Game.hooks.showToast('Yeni vektor şəhər başlatıldı');
 }
