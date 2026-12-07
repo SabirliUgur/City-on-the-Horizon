@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">City on the Horizon</string>
+    <string name="title_activity_main">City on the Horizon</string>
+    <string name="package_name">com.sabirliugur.cityonthehorizon</string>
+    <string name="custom_url_scheme">com.sabirliugur.cityonthehorizon</string>
+</resources>
