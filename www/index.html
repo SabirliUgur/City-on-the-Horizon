@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="az">
 <head>
 <meta charset="UTF-8">
@@ -3140,5 +3140,129 @@ function init() {
 
 window.addEventListener('load', init);
 </script>
+<script id="v0200_update_module">
+(function() {
+  const APP_VERSION = "0.2.00.0";
+  const GITHUB_REPO = "SabirliUgur/City-on-the-Horizon";
+  const API_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+
+  // 1. İncə Haptic Feedback (70% azaldılmış incə vibrasiya: ~8ms)
+  window.triggerSubtleHaptic = function() {
+    try {
+      if (navigator.vibrate) navigator.vibrate(8);
+    } catch (e) {}
+  };
+
+  document.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button, .tool, .catTab, .tbtn, .mbtn")) {
+      window.triggerSubtleHaptic();
+    }
+  }, { passive: true });
+
+  // 2. Semantik versiya müqayisəsi (məs: 0.2.00.0 vs 0.2.01.0)
+  function isNewerVersion(latest, current) {
+    const clean = (v) => v.replace(/^v/i, "").split(".").map(n => parseInt(n, 10) || 0);
+    const l = clean(latest);
+    const c = clean(current);
+    const len = Math.max(l.length, c.length);
+    for (let i = 0; i < len; i++) {
+      const lv = l[i] || 0;
+      const cv = c[i] || 0;
+      if (lv > cv) return true;
+      if (lv < cv) return false;
+    }
+    return false;
+  }
+
+  // 3. GitHub Self-Update Yoxlayıcısı
+  window.checkGitHubUpdates = async function(manual = false) {
+    try {
+      if (manual && typeof showToast === "function") showToast("Yeniləmələr yoxlanılır...");
+      const res = await fetch(API_URL, { headers: { "Accept": "application/vnd.github.v3+json" } });
+      if (!res.ok) {
+        if (manual && typeof showToast === "function") showToast("Hələ ki, buraxılış (Release) tapılmadı.");
+        return;
+      }
+      const data = await res.json();
+      const latestTag = data.tag_name || "";
+      const apkAsset = (data.assets || []).find(a => a.name.endsWith(".apk"));
+      const downloadUrl = apkAsset ? apkAsset.browser_download_url : data.html_url;
+
+      if (isNewerVersion(latestTag, APP_VERSION)) {
+        showUpdateBanner(latestTag, data.body || "Yeni funksiyalar və xəta düzəlişləri.", downloadUrl);
+      } else if (manual && typeof showToast === "function") {
+        showToast(`Ən son versiyadasınız (v${APP_VERSION})`);
+      }
+    } catch (err) {
+      if (manual && typeof showToast === "function") showToast("İnternet bağlantısı yoxdur (Oflayn rejim).");
+    }
+  };
+
+  function showUpdateBanner(version, notes, url) {
+    let banner = document.getElementById("ghUpdateBanner");
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.id = "ghUpdateBanner";
+      banner.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.75);backdrop-filter:blur(8px);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;";
+      document.body.appendChild(banner);
+    }
+    banner.innerHTML = `
+      <div style="max-width:380px;width:100%;background:rgba(18,24,40,0.96);border:1px solid rgba(125,211,252,0.4);border-radius:16px;padding:20px;color:#e8ecf4;box-shadow:0 12px 40px rgba(0,0,0,0.6);">
+        <h3 style="color:#7dd3fc;margin-bottom:8px;font-size:16px;">🚀 Yeni Versiya Mövcuddur (${version})</h3>
+        <p style="font-size:12px;opacity:0.85;margin-bottom:12px;max-height:100px;overflow-y:auto;white-space:pre-line;">${notes}</p>
+        <div style="display:flex;gap:8px;">
+          <button onclick="document.getElementById('ghUpdateBanner').remove()" style="flex:1;padding:10px;border-radius:10px;border:1px solid rgba(255,255,255,0.15);background:rgba(255,255,255,0.06);color:#cbd5e1;font-weight:600;cursor:pointer;">Sonra</button>
+          <button onclick="window.open('${url}', '_blank')" style="flex:1;padding:10px;border-radius:10px;border:none;background:linear-gradient(90deg,#0284c7,#6366f1);color:#fff;font-weight:600;cursor:pointer;">Yüklə (.APK)</button>
+        </div>
+      </div>
+    `;
+  }
+
+  // 4. Başlıq və Parametrlərə Versiya + Yeniləmə Düyməsi Əlavə Et
+  window.addEventListener("load", () => {
+    const titleEl = document.querySelector("#topBar .title");
+    if (titleEl && !titleEl.textContent.includes(APP_VERSION)) {
+      titleEl.innerHTML = `🌆 City on the Horizon <span style="font-size:10px;opacity:0.75;font-weight:500;">v${APP_VERSION}</span>`;
+    }
+
+    // Yaddaş və ya Alətlər bölməsinə Yeniləmə düyməsi əlavə et
+    const injectUpdateBtn = () => {
+      const modalBox = document.querySelector(".modalBox");
+      if (modalBox && !document.getElementById("btnCheckUpdate")) {
+        const updBtn = document.createElement("button");
+        updBtn.id = "btnCheckUpdate";
+        updBtn.className = "mbtn";
+        updBtn.style.cssText = "width:100%;margin-top:10px;background:rgba(56,189,248,0.18);border-color:#38bdf8;";
+        updBtn.textContent = `🔄 Yeniləmələri yoxla (v${APP_VERSION})`;
+        updBtn.onclick = () => window.checkGitHubUpdates(true);
+        modalBox.appendChild(updBtn);
+      }
+    };
+    injectUpdateBtn();
+
+    // Avtomatik arxa plan yoxlaması (açılışdan 3 saniyə sonra)
+    setTimeout(() => window.checkGitHubUpdates(false), 3000);
+  });
+
+  // 5. Android Geri Düyməsi (Back Button) İdarəetməsi
+  let lastBackPress = 0;
+  document.addEventListener("backbutton", (e) => {
+    e.preventDefault();
+    const openModal = document.querySelector(".modal.show, #infoSheet.show, #taxPanel.show");
+    if (openModal) {
+      openModal.classList.remove("show");
+      return;
+    }
+    const now = Date.now();
+    if (now - lastBackPress < 2000) {
+      if (navigator.app && navigator.app.exitApp) navigator.app.exitApp();
+    } else {
+      lastBackPress = now;
+      if (typeof showToast === "function") showToast("Çıxmaq üçün geri düyməsini təkrar basın");
+    }
+  }, false);
+})();
+</script>
 </body>
 </html>
+

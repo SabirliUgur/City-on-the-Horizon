@@ -4,3 +4,7 @@ android/.gradle/
 android/local.properties
 *.jks
 *.keystore
+
+android/keystore.properties
+
+*.apk
