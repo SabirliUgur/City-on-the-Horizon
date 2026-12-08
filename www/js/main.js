@@ -2,8 +2,9 @@ import { Game, loadGame } from './core/state.js';
 import { initWorld, rebuildAllSamplesAndLots } from './world/roads.js';
 import { updateUtilities } from './sim/utilities.js';
 import { simulate, updateDemographics, updateVehiclesSmooth } from './sim/simulation.js';
+import { rebuildTransitNetwork } from './sim/pathfinding.js';
 import { render } from './render/renderer.js';
-import { setupInput, updateKeyboardCamera } from './input/controls.js';
+import { setupInput, updateKeyboardCamera, lockLandscapeOrientation } from './input/controls.js';
 import {
   setupUI, updateHUD, showToast, showQueryInfo,
   activatePanMode, toggleUndergroundMode, setGameSpeed
@@ -14,6 +15,7 @@ function registerHooks() {
   Game.hooks.updateHUD = updateHUD;
   Game.hooks.updateUtilities = updateUtilities;
   Game.hooks.updateDemographics = updateDemographics;
+  Game.hooks.rebuildTransitNetwork = rebuildTransitNetwork;
   Game.hooks.initWorld = initWorld;
   Game.hooks.rebuildAllSamplesAndLots = rebuildAllSamplesAndLots;
   Game.hooks.showToast = showToast;
@@ -23,6 +25,17 @@ function registerHooks() {
   Game.hooks.setGameSpeed = setGameSpeed;
   Game.hooks.haptic = triggerSubtleHaptic;
 }
+
+function setBootProgress(pct, label) {
+  const fill = document.getElementById('loaderBarFill');
+  const stage = document.getElementById('loaderStageText');
+  const num = document.getElementById('loaderPercentText');
+  if (fill) fill.style.width = pct + '%';
+  if (stage) stage.textContent = label;
+  if (num) num.textContent = pct + '%';
+}
+
+const nextFrame = () => new Promise(r => requestAnimationFrame(r));
 
 function resize() {
   const dpr = window.devicePixelRatio || 1;
@@ -57,32 +70,54 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 
-function init() {
-  registerHooks();
+async function init() {
+  setBootProgress(10, 'Giriş yüklənir... Qrafik mühərrik hazırlanır');
+  await nextFrame();
 
+  registerHooks();
   Game.canvas = document.getElementById('gameCanvas');
   Game.ctx = Game.canvas.getContext('2d');
 
   resize();
   window.addEventListener('resize', resize);
-  window.addEventListener('orientationchange', () => setTimeout(resize, 200));
+  window.addEventListener('orientationchange', () => setTimeout(resize, 180));
 
+  setBootProgress(32, 'Giriş yüklənir... Relyef və çay yatağı qurulur');
+  await nextFrame();
   initWorld();
+
+  setBootProgress(55, 'Giriş yüklənir... Şəhər yaddaşı və yol qrafı yoxlanılır');
+  await nextFrame();
   const loaded = loadGame();
-  if (loaded) showToast('Saxlanılmış vektor şəhər yükləndi');
 
   Game.camera.x = 0;
   Game.camera.y = 20;
   Game.camera.zoom = 0.92;
 
+  setBootProgress(78, 'Giriş yüklənir... Kommunikasiya və ictimai nəqliyyat');
+  await nextFrame();
+  rebuildTransitNetwork();
   updateUtilities();
   updateDemographics();
+
+  setBootProgress(94, 'Giriş yüklənir... İnterfeys və sensor idarəetmə');
+  await nextFrame();
   setupInput();
   setupUI();
   initUpdater();
+  if (Game.deviceMode === 'mobile') lockLandscapeOrientation();
 
   Game.lastTickTime = performance.now();
   Game.lastFrameTime = performance.now();
+  render();
+
+  setBootProgress(100, 'Hazırdır!');
+  await new Promise(r => setTimeout(r, 220));
+
+  const splash = document.getElementById('loadingScreen');
+  if (splash) splash.classList.add('hidden');
+  if (loaded) showToast('Saxlanılmış şəhər yükləndi');
+
   requestAnimationFrame(loop);
 }
 

@@ -2,9 +2,17 @@ import { MIN_ZOOM, MAX_ZOOM, MIN_PITCH, MAX_PITCH } from '../core/config.js';
 import { Game, clamp } from '../core/state.js';
 import { screenToWorld, zoomAtPoint, updateCameraHUD } from '../render/camera.js';
 import {
-  snapRoadPoint, buildRoadSegment, tryUpgradeToRoundabout,
+  snapRoadPoint, validateRoadCurve, buildRoadSegment, tryUpgradeToRoundabout,
   paintZoneBrush, placeCivicBuilding, buildUtilityLine, bulldozeAt
 } from '../world/roads.js';
+
+export function lockLandscapeOrientation() {
+  try {
+    if (screen.orientation && screen.orientation.lock) {
+      screen.orientation.lock('landscape').catch(() => {});
+    }
+  } catch (_) {}
+}
 
 export function applyDeviceMode(mode, notify = false) {
   Game.deviceMode = mode === 'mobile' ? 'mobile' : 'pc';
@@ -16,10 +24,12 @@ export function applyDeviceMode(mode, notify = false) {
   document.getElementById('modeMobileBtn').classList.toggle('active', !isPc);
   document.getElementById('activeDeviceDesc').textContent = isPc
     ? 'Kompüter idarəetməsi (Klaviatura + Siçan)'
-    : 'Mobil sensor idarəetməsi (Multi-Touch)';
+    : 'Mobil sensor idarəetməsi (Üfüqi Multi-Touch)';
 
   document.getElementById('pcHintBar').classList.toggle('show', isPc);
   document.getElementById('mobileCamControls').classList.toggle('show', !isPc);
+
+  if (!isPc) lockLandscapeOrientation();
 
   const guide = document.getElementById('controlGuideList');
   if (isPc) {
@@ -34,16 +44,16 @@ export function applyDeviceMode(mode, notify = false) {
     `;
   } else {
     guide.innerHTML = `
+      <li><span>Avtomatik üfüqi ekran və 180° dönüş</span><span class="kbd">Sensor Landscape</span></li>
       <li><span>Xəritəni sürüşdür (Hərəkət rejimi)</span><span class="kbd">1 Barmaq Sürüşdür</span></li>
       <li><span>Düz / Əyri / Sərbəst yol çək</span><span class="kbd">Alət + 1 Barmaq</span></li>
       <li><span>Yaxınlaşdır / Uzaqlaşdır</span><span class="kbd">2 Barmaq Pinch</span></li>
       <li><span>360° döndər və baxış bucağını əy</span><span class="kbd">2 Barmaq Çevir / Əy</span></li>
-      <li><span>Sürətli 45° döndər və əymə</span><span class="kbd">↻ və 📐 düymələri</span></li>
     `;
   }
 
   if (notify) {
-    Game.hooks.showToast(isPc ? '💻 PC idarəetmə modu aktivləşdirildi' : '📱 Mobil toxunma modu aktivləşdirildi');
+    Game.hooks.showToast(isPc ? '💻 PC idarəetmə modu aktivləşdirildi' : '📱 Mobil üfüqi rejim aktivləşdirildi');
   }
 }
 
@@ -129,14 +139,26 @@ export function setupInput() {
   }, { passive: false });
 }
 
+function updateDraftValidation() {
+  if (!Game.draftRoad || !Game.selectedTool?.roadType) return;
+  const pts = Game.draftRoad.points;
+  const hov = Game.draftRoad.hover || pts[pts.length - 1];
+  const p0 = pts[0];
+  const ctrl = (Game.roadDrawMode === 'curved' && pts.length === 2)
+    ? pts[1]
+    : { x: (p0.x + hov.x) * 0.5, y: (p0.y + hov.y) * 0.5 };
+  Game.draftRoad.validation = validateRoadCurve(p0, ctrl, hov, Game.selectedTool.roadType);
+}
+
 function onPointerDown(e) {
   e.preventDefault();
+  if (Game.deviceMode === 'mobile') lockLandscapeOrientation();
+
   Game.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   Game.lastPointer = { x: e.clientX, y: e.clientY };
   const wp = screenToWorld(e.clientX, e.clientY);
   Game.lastWorldPointer = wp;
 
-  // PC Right-click or Ctrl+Click -> Rotate & Tilt
   if (Game.deviceMode === 'pc' && (e.button === 2 || (e.button === 0 && e.ctrlKey))) {
     if (Game.draftRoad) { Game.draftRoad = null; return; }
     Game.isRotating = true;
@@ -146,7 +168,6 @@ function onPointerDown(e) {
     return;
   }
 
-  // PC Middle-click -> Pan
   if (Game.deviceMode === 'pc' && e.button === 1) {
     Game.isPanning = true;
     Game.pointerStart = { x: e.clientX, y: e.clientY };
@@ -171,7 +192,7 @@ function onPointerDown(e) {
       const snapped = snapRoadPoint(wp.x, wp.y, Game.draftRoad?.points[0] || null);
       if (Game.roadDrawMode === 'curved') {
         if (!Game.draftRoad) {
-          Game.draftRoad = { points: [snapped], hover: snapped };
+          Game.draftRoad = { points: [snapped], hover: snapped, validation: null };
           Game.hooks.showToast('〰️ 2-ci nöqtəyə (əyilmə zirvəsi) toxunun');
         } else if (Game.draftRoad.points.length === 1) {
           Game.draftRoad.points.push(snapped);
@@ -181,8 +202,9 @@ function onPointerDown(e) {
           Game.draftRoad = null;
         }
       } else {
-        Game.draftRoad = { points: [snapped], hover: snapped };
+        Game.draftRoad = { points: [snapped], hover: snapped, validation: null };
       }
+      updateDraftValidation();
     } else if (tool.zoneType) {
       Game.isBuilding = true;
       paintZoneBrush(wp.x, wp.y, tool.zoneType);
@@ -230,6 +252,7 @@ function onPointerMove(e) {
         Game.draftRoad.points.push(snapped);
       }
     }
+    updateDraftValidation();
   }
 
   if (!Game.pointers.has(e.pointerId)) return;

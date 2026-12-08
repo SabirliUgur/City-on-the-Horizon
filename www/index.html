@@ -10,12 +10,28 @@
 </head>
 <body>
 
+<!-- SPLASH / LOADING SCREEN -->
+<div id="loadingScreen">
+  <div class="loaderCard">
+    <div class="loaderLogo">🌆</div>
+    <h1 class="loaderTitle">City on the Horizon</h1>
+    <div class="loaderSub">2.5D Şəhər Qurma və Simulyasiya Mühərriki</div>
+    <div class="loaderBarWrap">
+      <div class="loaderBarFill" id="loaderBarFill"></div>
+    </div>
+    <div class="loaderStatusRow">
+      <span id="loaderStageText">Giriş yüklənir...</span>
+      <span id="loaderPercentText">0%</span>
+    </div>
+  </div>
+</div>
+
 <canvas id="gameCanvas"></canvas>
 
 <!-- TOP BAR -->
 <div id="topBar" class="glass">
   <div class="titleWrap">
-    <div class="title">🌆 City on the Horizon <span id="appVersionBadge" style="font-size:10px;opacity:0.75;font-weight:500;">v0.2.02.0</span></div>
+    <div class="title">🌆 City on the Horizon <span id="appVersionBadge" style="font-size:10px;opacity:0.75;font-weight:500;">v0.2.03.0</span></div>
     <span class="modeBadge" id="hudModeBadge" title="Cihaz modunu dəyiş">💻 PC</span>
   </div>
   <div class="statsWrap">
@@ -26,7 +42,7 @@
     <div class="stat" title="Elektrik İstehsalı / Tələbatı (MW)"><span class="icon">⚡</span><span class="val" id="sPower">0/0</span></div>
     <div class="stat" title="Su Təchizatı / Tələbatı (m³)"><span class="icon">💧</span><span class="val" id="sWater">0/0</span></div>
     <div class="stat" title="Kanalizasiya Tutumu / Tələbatı (m³)"><span class="icon">🚽</span><span class="val" id="sSewage">0/0</span></div>
-    <button class="hudSettingsBtn" id="openSettingsBtn" title="Parametrlər və Cihaz Modu">⚙️ Parametrlər</button>
+    <button class="hudSettingsBtn" id="openSettingsBtn" title="Parametrlər və Cihaz Modu">⚙️</button>
   </div>
 </div>
 
@@ -136,7 +152,7 @@
       <button class="mbtn secondary" id="resetCamBtn">🧭 Kameranı sıfırla (0°)</button>
       <button class="mbtn" id="closeSettingsBtn">Tamam</button>
     </div>
-    <button class="mbtn" id="btnCheckUpdate" style="width:100%;margin-top:10px;background:rgba(56,189,248,0.18);border-color:#38bdf8;">🔄 Yeniləmələri yoxla (v0.2.02.0)</button>
+    <button class="mbtn" id="btnCheckUpdate" style="width:100%;margin-top:10px;background:rgba(56,189,248,0.18);border-color:#38bdf8;">🔄 Yeniləmələri yoxla (v0.2.03.0)</button>
   </div>
 </div>
 

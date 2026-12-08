@@ -1,5 +1,13 @@
 # 📋 Versiya Tarixçəsi (Changelog)
 
+
+## [v0.2.03.0] — 2026-12-08
+### Yeniliklər və Memarlıq Təkmilləşdirmələri
+* **Avtomatik Üfüqi Ekran (Sensor Landscape):** Mobil cihazlarda oyun açıldıqda avtomatik yan üstə çevrilir və telefonu 180° döndərdikdə interfeys sinxron uyğunlaşır.
+* **Faizli Yüklənmə Ekranı:** Açılış zamanı mərhələli faiz göstəricisi (Giriş yüklənir ... 0% → 100%) əlavə edildi.
+* **Planar Yol Qrafı və Avtomatik Kəsişmələr:** Kəsişən yollar avtomatik bölünərək ortaq Node düyünləri yaradır; kəsişmə mərkəzlərində orta zolaq xətləri kəsilərək təmiz asfalt meydança formalaşdırır.
+* **Sərt Tikinti Qaydaları və Tağlı Körpülər:** Xəritə kənarı, tikililər, zonalar və mövcud yolların üzərinə yol çəkmək qadağan edildi; çay keçidləri avtomatik beton dayaqlı və tağlı körpüyə çevrilir.
+* **Sağ Zolaq Hərəkəti və A* Marşrut Mühərriki:** Avtomobillər sağ zolaqla hərəkət edir, A* alqoritmi ilə Ev ↔ İş marşrutu qurur və avtobus dayanacaqları ictimai nəqliyyat xətti yaradır.
 ## [v0.2.02.0] — 2026-12-08
 ### Yeniliklər
 * **Kvadrat Grid Ləğv Edildi:** Oyun `1440 × 1440` ölçülü sərbəst vektor və Bezier əyriləri mühərrikinə keçirildi.

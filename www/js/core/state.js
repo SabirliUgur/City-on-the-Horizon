@@ -1,4 +1,4 @@
-import { WORLD_SIZE, DEFAULT_PITCH, ROAD_SPECS } from './config.js';
+import { WORLD_SIZE, WORLD_MARGIN, DEFAULT_PITCH, ROAD_SPECS } from './config.js';
 
 export const Game = {
   canvas: null,
@@ -17,15 +17,15 @@ export const Game = {
   deviceMode: 'pc',
   keysPressed: new Set(),
 
-  // Continuous Vector World Entities
   nextId: 1,
   nodes: [],      // { id, x, y, isRoundabout }
   segments: [],   // { id, startId, endId, ctrlX, ctrlY, type, traffic, samples, length, isBridge }
-  lots: [],       // { id, segId, side, x, y, angle, w, d, zone, level, powered, watered, sewaged, variant }
+  lots: [],       // { id, segId, side, idx, x, y, angle, w, d, zone, level, powered, watered, sewaged, variant }
   buildings: [],  // { id, type, x, y, angle, w, d, h, powered, watered, sewaged }
   trees: [],      // { x, y, r, variant }
   utilNodes: [],  // { id, x, y }
   utilEdges: [],  // { id, aId, bId, kind: 'pipe'|'cable', active }
+  busStops: [],   // { buildingId, nodeId, x, y }
   vehicles: [],
 
   tick: 0,
@@ -56,14 +56,13 @@ export const Game = {
 
   selectedTool: null,
   selectedCategory: 'roads',
-  roadDrawMode: 'straight', // 'straight' | 'curved' | 'freehand'
+  roadDrawMode: 'straight',
   snapEnabled: true,
   overlay: null,
   undergroundMode: false,
 
-  // Drawing / Gesture State
-  draftRoad: null, // { points: [{x, y}], hover: {x, y, snapType} }
-  draftUtil: null, // { start: {x, y}, end: {x, y} }
+  draftRoad: null, // { points, hover, validation: { ok, reason, cost, length, isBridge } }
+  draftUtil: null,
   isPanning: false,
   isRotating: false,
   isBuilding: false,
@@ -83,12 +82,13 @@ export const Game = {
   pinchCamStartPitch: DEFAULT_PITCH,
   pinchMidWorld: null,
 
-  saveKey: 'cityOnHorizon_v2_2_vector',
+  saveKey: 'cityOnHorizon_v2_3_graph',
 
   hooks: {
     updateHUD: () => {},
     updateUtilities: () => {},
     updateDemographics: () => {},
+    rebuildTransitNetwork: () => {},
     initWorld: () => {},
     rebuildAllSamplesAndLots: () => {},
     showToast: () => {},
@@ -112,11 +112,10 @@ export function fmtMoney(n) {
   return (n < 0 ? '-' : '') + '$' + s;
 }
 
-export function inWorldBounds(x, y, margin = 20) {
+export function inWorldBounds(x, y, margin = WORLD_MARGIN) {
   return x >= margin && y >= margin && x <= WORLD_SIZE - margin && y <= WORLD_SIZE - margin;
 }
 
-// Organic continuous river centerline X(y)
 export function riverCenterX(y) {
   return WORLD_SIZE * 0.34 + Math.sin(y * 0.008) * 110 + Math.cos(y * 0.0035) * 75;
 }
@@ -143,12 +142,42 @@ export function distPointToSegment(px, py, ax, ay, bx, by) {
   return { dist: Math.hypot(px - cx, py - cy), x: cx, y: cy, t };
 }
 
+export function lineLineIntersection(ax, ay, bx, by, cx, cy, dx, dy) {
+  const denom = (ax - bx) * (cy - dy) - (ay - by) * (cx - dx);
+  if (Math.abs(denom) < 1e-6) return null;
+  const t = ((ax - cx) * (cy - dy) - (ay - cy) * (cx - dx)) / denom;
+  const u = -((ax - bx) * (ay - cy) - (ay - by) * (ax - cx)) / denom;
+  if (t > 0.02 && t < 0.98 && u > 0.02 && u < 0.98) {
+    return {
+      x: ax + t * (bx - ax),
+      y: ay + t * (by - ay),
+      t,
+      u
+    };
+  }
+  return null;
+}
+
 export function getNodeById(id) {
   return Game.nodes.find(n => n.id === id) || null;
 }
 
 export function getConnectedSegments(nodeId) {
   return Game.segments.filter(s => s.startId === nodeId || s.endId === nodeId);
+}
+
+export function findNearestRoadNode(wx, wy, maxDist = 140) {
+  let best = null;
+  let bestD = maxDist;
+  for (const n of Game.nodes) {
+    if (isWaterAt(n.x, n.y)) continue;
+    const d = Math.hypot(wx - n.x, wy - n.y);
+    if (d < bestD) {
+      bestD = d;
+      best = n;
+    }
+  }
+  return best;
 }
 
 export function getPollutionAt(x, y) {
@@ -210,7 +239,7 @@ export function getLandValueAt(x, y) {
 
 export function serializeCity() {
   return JSON.stringify({
-    v: 4,
+    v: 5,
     nextId: Game.nextId,
     tick: Game.tick,
     money: Game.money,
@@ -231,8 +260,8 @@ export function serializeCity() {
 
 export function deserializeCity(raw) {
   const data = JSON.parse(raw);
-  if (!data || data.v !== 4 || !Array.isArray(data.nodes)) {
-    throw new Error('Yanlış v4 vektor yaddaş formatı');
+  if (!data || ![4, 5].includes(data.v) || !Array.isArray(data.nodes)) {
+    throw new Error('Yanlış vektor yaddaş formatı');
   }
   Game.nextId = data.nextId || 100;
   Game.tick = data.tick || 0;
@@ -254,6 +283,7 @@ export function deserializeCity(raw) {
   Game.vehicles = [];
 
   Game.hooks.rebuildAllSamplesAndLots(data.zonedLots || []);
+  Game.hooks.rebuildTransitNetwork();
   Game.hooks.updateUtilities();
   Game.hooks.updateDemographics();
   Game.hooks.updateHUD();
@@ -270,7 +300,7 @@ export function saveGame(silent = false) {
 
 export function loadGame() {
   try {
-    const raw = localStorage.getItem(Game.saveKey);
+    const raw = localStorage.getItem(Game.saveKey) || localStorage.getItem('cityOnHorizon_v2_2_vector');
     if (!raw) return false;
     deserializeCity(raw);
     return true;
@@ -293,8 +323,9 @@ export function resetGame() {
   if (slider) slider.value = 10;
   if (taxVal) taxVal.textContent = '10%';
   Game.hooks.initWorld();
+  Game.hooks.rebuildTransitNetwork();
   Game.hooks.updateUtilities();
   Game.hooks.updateDemographics();
   Game.hooks.updateHUD();
-  Game.hooks.showToast('Yeni vektor şəhər başlatıldı');
+  Game.hooks.showToast('Yeni şəhər başlatıldı');
 }

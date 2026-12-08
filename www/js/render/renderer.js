@@ -1,6 +1,6 @@
 import {
   WORLD_SIZE, UNIT_SCALE, PIPE_COVERAGE_RADIUS, ROUNDABOUT_RADIUS,
-  ROAD_SPECS, BUILDING_SPECS
+  ROAD_SPECS
 } from '../core/config.js';
 import {
   Game, clamp, lerp, riverCenterX, getConnectedSegments,
@@ -20,9 +20,10 @@ function drawPoly(ctx, pts, fill, stroke, lineWidth = 1) {
   if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke(); }
 }
 
-function drawOrientedBox(ctx, wx, wy, w, d, angle, h, colorTop, colorLeft, colorRight, windows = false) {
+function drawOrientedBox(ctx, wx, wy, w, d, angle, h, colorTop, colorLeft, colorRight, windows = false, elev = 0) {
   const z = Game.camera.zoom;
-  const basePts = getOrientedCornersScreen(wx, wy, w, d, angle);
+  const elevPx = elev * z;
+  const basePts = getOrientedCornersScreen(wx, wy, w, d, angle).map(p => ({ x: p.x, y: p.y - elevPx }));
   const topPts = basePts.map(p => ({ x: p.x, y: p.y - h * z }));
   const centerScr = worldToScreen(wx, wy);
 
@@ -90,12 +91,14 @@ function drawSegmentFlat(ctx, seg) {
   const spec = ROAD_SPECS[seg.type] || ROAD_SPECS.road_local;
   const pxScale = UNIT_SCALE * z * 0.70710678;
 
-  const trace = () => {
+  const trace = (elevScale = 1) => {
     ctx.beginPath();
     for (let i = 0; i < seg.samples.length; i++) {
-      const p = worldToScreen(seg.samples[i].x, seg.samples[i].y);
-      if (i === 0) ctx.moveTo(p.x, p.y);
-      else ctx.lineTo(p.x, p.y);
+      const sp = seg.samples[i];
+      const p = worldToScreen(sp.x, sp.y);
+      const ey = (sp.elev || 0) * z * elevScale;
+      if (i === 0) ctx.moveTo(p.x, p.y - ey);
+      else ctx.lineTo(p.x, p.y - ey);
     }
   };
 
@@ -103,17 +106,25 @@ function drawSegmentFlat(ctx, seg) {
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // 1. Bridge Outer Deck & Railings if over water
+  // 1. Bridge Concrete Piers & Deck Elevation
   if (seg.isBridge) {
-    trace();
+    for (let i = 2; i < seg.samples.length - 2; i += 4) {
+      const sp = seg.samples[i];
+      if ((sp.elev || 0) > 2) {
+        const p = worldToScreen(sp.x, sp.y);
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(p.x - 2.5 * z, p.y - sp.elev * z, 5 * z, (sp.elev + 5) * z);
+      }
+    }
+    trace(1);
     ctx.strokeStyle = '#64748b';
     ctx.lineWidth = (spec.width + 6) * pxScale;
     ctx.stroke();
   }
 
-  // 2. Green Sidewalk / Boulevard for Tree Roads
+  // 2. Green Sidewalk / Boulevard
   if (spec.trees && !seg.isBridge) {
-    trace();
+    trace(1);
     ctx.strokeStyle = '#2d7a47';
     ctx.lineWidth = spec.width * pxScale;
     ctx.stroke();
@@ -121,24 +132,24 @@ function drawSegmentFlat(ctx, seg) {
 
   // 3. Asphalt Surface
   const asphaltW = spec.trees ? spec.width * 0.68 : spec.width;
-  trace();
+  trace(1);
   ctx.strokeStyle = seg.type === 'highway' ? '#181d28' : (spec.lanes === 4 ? '#222733' : '#333946');
   ctx.lineWidth = asphaltW * pxScale;
   ctx.stroke();
 
-  // 4. Center Lane Markings (Soft Contrast)
-  trace();
+  // 4. Center Lane Markings (Continuous on same-type roads)
+  trace(1);
   ctx.strokeStyle = seg.type === 'highway' || spec.lanes === 4
-    ? 'rgba(250, 204, 21, 0.22)'
-    : 'rgba(255, 255, 255, 0.14)';
+    ? 'rgba(250, 204, 21, 0.24)'
+    : 'rgba(255, 255, 255, 0.16)';
   ctx.lineWidth = Math.max(1, 1.3 * z);
   if (spec.lanes === 2 && !spec.oneWay) ctx.setLineDash([7 * z, 9 * z]);
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // 5. One-way Directional Chevrons along spline
+  // 5. One-way Directional Chevrons
   if (spec.oneWay && seg.length > 35) {
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.44)';
     ctx.lineWidth = Math.max(1.4, 1.8 * z);
     for (let i = 1; i < seg.samples.length - 1; i += 3) {
       const sp = seg.samples[i];
@@ -157,9 +168,9 @@ function drawSegmentFlat(ctx, seg) {
     }
   }
 
-  // 6. Traffic Overlay Tint
+  // 6. Traffic Overlay
   if (Game.overlay === 'traffic') {
-    trace();
+    trace(1);
     const col = seg.traffic < 0.3 ? 'rgba(74, 222, 128, 0.55)'
       : seg.traffic < 0.7 ? 'rgba(250, 204, 21, 0.65)'
       : 'rgba(239, 68, 68, 0.78)';
@@ -169,6 +180,36 @@ function drawSegmentFlat(ctx, seg) {
   }
 
   ctx.restore();
+}
+
+// Clean Junction Pads at 3+ way intersections so centerlines stop cleanly before entering intersection
+function drawJunctionPads(ctx) {
+  const z = Game.camera.zoom;
+  const pxScale = UNIT_SCALE * z * 0.70710678;
+
+  for (const node of Game.nodes) {
+    if (node.isRoundabout) continue;
+    const conn = getConnectedSegments(node.id);
+    if (conn.length < 3) continue;
+
+    let maxW = 20;
+    let isAve = false;
+    for (const s of conn) {
+      const spec = ROAD_SPECS[s.type] || ROAD_SPECS.road_local;
+      const aw = spec.trees ? spec.width * 0.68 : spec.width;
+      if (aw > maxW) maxW = aw;
+      if (spec.lanes === 4) isAve = true;
+    }
+
+    const scr = worldToScreen(node.x, node.y);
+    const rx = maxW * 0.52 * pxScale;
+    const ry = rx * Game.camera.pitch;
+
+    ctx.fillStyle = isAve ? '#222733' : '#333946';
+    ctx.beginPath();
+    ctx.ellipse(scr.x, scr.y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
 function drawRoundaboutFlat(ctx, node) {
@@ -192,7 +233,6 @@ function drawRoundaboutFlat(ctx, node) {
   ctx.ellipse(scr.x, scr.y, rx * 0.88, ry * 0.88, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Counter-clockwise animated arrows
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
   ctx.lineWidth = Math.max(1.2, 1.6 * z);
   const spin = -Game.animTime * 1.4;
@@ -203,7 +243,6 @@ function drawRoundaboutFlat(ctx, node) {
     ctx.stroke();
   }
 
-  // Green center island
   ctx.fillStyle = '#22c55e';
   ctx.beginPath();
   ctx.ellipse(scr.x, scr.y, rx * 0.42, ry * 0.42, 0, 0, Math.PI * 2);
@@ -242,7 +281,7 @@ export function render() {
 
   ctx.clearRect(0, 0, W, H);
 
-  // 1. CONTINUOUS TERRAIN PLATE (1440 x 1440)
+  // 1. CONTINUOUS TERRAIN PLATE
   const worldCorners = [
     worldToScreen(0, 0),
     worldToScreen(WORLD_SIZE, 0),
@@ -257,7 +296,6 @@ export function render() {
     2
   );
 
-  // Subtle contour grid lines every 160m for spatial depth
   ctx.strokeStyle = ug ? 'rgba(56, 189, 248, 0.06)' : 'rgba(255, 255, 255, 0.045)';
   ctx.lineWidth = 1;
   for (let g = 160; g < WORLD_SIZE; g += 160) {
@@ -267,7 +305,7 @@ export function render() {
     ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.stroke();
   }
 
-  // 2. CONTINUOUS FLOWING RIVER & SANDY BANKS
+  // 2. CONTINUOUS FLOWING RIVER
   const cam = Game.camera;
   ctx.save();
   ctx.translate(W * 0.5 + cam.x, H * 0.5 + cam.y);
@@ -303,7 +341,7 @@ export function render() {
   }
   ctx.restore();
 
-  // 3. DATA OVERLAY HEAT FIELDS (Pollution / Land Value)
+  // 3. OVERLAYS
   if (Game.overlay === 'pollution' || Game.overlay === 'landvalue') {
     for (let y = 60; y < WORLD_SIZE; y += 90) {
       for (let x = 60; x < WORLD_SIZE; x += 90) {
@@ -356,16 +394,17 @@ export function render() {
     ctx.restore();
   }
 
-  // 5. ROADS & ROUNDABOUTS (FLAT LAYER)
+  // 5. ROADS, JUNCTION PADS & ROUNDABOUTS
   ctx.save();
   ctx.globalAlpha = ug ? 0.28 : 1.0;
   for (const seg of Game.segments) drawSegmentFlat(ctx, seg);
+  drawJunctionPads(ctx);
   for (const node of Game.nodes) {
     if (node.isRoundabout) drawRoundaboutFlat(ctx, node);
   }
   ctx.restore();
 
-  // 6. ROADSIDE LOTS (Show all empty lots when a Zone tool is active; show zoned lots always)
+  // 6. ROADSIDE LOTS
   const showEmptyLots = Game.selectedTool && Game.selectedTool.zoneType;
   ctx.save();
   ctx.globalAlpha = ug ? 0.22 : 1.0;
@@ -382,24 +421,21 @@ export function render() {
   }
   ctx.restore();
 
-  // 7. DEPTH-SORTED 3D OBJECTS (Trees, Oriented Buildings, Vehicles)
+  // 7. DEPTH-SORTED 3D OBJECTS
   const renderables = [];
 
   for (const tr of Game.trees) {
     renderables.push({ kind: 'tree', depth: getWorldDepth(tr.x, tr.y), tr });
   }
-
   for (const l of Game.lots) {
     if (l.zone && l.level > 0) {
       renderables.push({ kind: 'zoneBuilding', depth: getWorldDepth(l.x, l.y), l });
     }
   }
-
   for (const b of Game.buildings) {
     renderables.push({ kind: 'civicBuilding', depth: getWorldDepth(b.x, b.y), b });
   }
 
-  // Boulevard trees along tree-lined roads
   if (z > 0.5) {
     for (const seg of Game.segments) {
       const spec = ROAD_SPECS[seg.type];
@@ -419,7 +455,13 @@ export function render() {
 
   if (!ug) {
     for (const v of Game.vehicles) {
-      renderables.push({ kind: 'vehicle', depth: getWorldDepth(v.x, v.y), v });
+      // Right-hand lane offset so oncoming traffic drives on right side cleanly
+      const seg = Game.segments.find(s => s.id === v.segId);
+      const spec = seg ? (ROAD_SPECS[seg.type] || ROAD_SPECS.road_local) : ROAD_SPECS.road_local;
+      const laneOff = v.orbitNodeId ? 0 : (spec.width * 0.22);
+      const rx = v.x - Math.sin(v.angle) * laneOff;
+      const ry = v.y + Math.cos(v.angle) * laneOff;
+      renderables.push({ kind: 'vehicle', depth: getWorldDepth(rx, ry), v, rx, ry });
     }
   }
 
@@ -435,11 +477,7 @@ export function render() {
       drawTreeAt(ctx, item.tx, item.ty, 3.6, 0.7);
     } else if (item.kind === 'zoneBuilding') {
       const l = item.l;
-      const heights = {
-        R: [0, 14, 27, 44],
-        C: [0, 16, 32, 52],
-        I: [0, 12, 20, 29]
-      };
+      const heights = { R: [0, 14, 27, 44], C: [0, 16, 32, 52], I: [0, 12, 20, 29] };
       const palettes = {
         R: [['#86efac', '#22c55e', '#16a34a'], ['#6ee7b7', '#10b981', '#059669'], ['#bbf7d0', '#4ade80', '#15803d']],
         C: [['#93c5fd', '#3b82f6', '#2563eb'], ['#7dd3fc', '#0ea5e9', '#0284c7'], ['#bae6fd', '#38bdf8', '#0369a1']],
@@ -500,17 +538,30 @@ export function render() {
       }
     } else if (item.kind === 'vehicle') {
       ctx.globalAlpha = 1.0;
-      drawOrientedBox(ctx, item.v.x, item.v.y, 9, 5, item.v.angle, 3.2, item.v.color, item.v.color, '#1e293b', false);
+      const isBus = item.v.kind === 'bus';
+      drawOrientedBox(
+        ctx,
+        item.rx,
+        item.ry,
+        isBus ? 14 : 9,
+        isBus ? 6 : 4.8,
+        item.v.angle,
+        isBus ? 4.8 : 3.2,
+        isBus ? '#38bdf8' : item.v.color,
+        isBus ? '#0284c7' : item.v.color,
+        '#1e293b',
+        false,
+        item.v.elev || 0
+      );
       ctx.globalAlpha = ug ? 0.24 : 1.0;
     }
   }
   ctx.restore();
 
-  // 8. LIVE BLUEPRINT PREVIEWS & INTERSECTION HIGHLIGHTS
+  // 8. LIVE BLUEPRINT PREVIEWS & VALIDATION FEEDBACK
   ctx.save();
   ctx.globalAlpha = 1.0;
 
-  // Highlight candidate intersections when Roundabout tool is active
   if (Game.selectedTool && Game.selectedTool.special === 'roundabout') {
     const pulse = 0.4 + 0.2 * Math.sin(Game.animTime * 5);
     for (const n of Game.nodes) {
@@ -528,20 +579,19 @@ export function render() {
     }
   }
 
-  // Live Road Blueprint Preview
   if (Game.draftRoad && Game.draftRoad.points.length > 0 && Game.selectedTool && Game.selectedTool.roadType) {
     const pts = Game.draftRoad.points;
     const hov = Game.draftRoad.hover || pts[pts.length - 1];
     const spec = ROAD_SPECS[Game.selectedTool.roadType] || ROAD_SPECS.road_local;
     const pxW = spec.width * UNIT_SCALE * z * 0.70710678;
+    const val = Game.draftRoad.validation || { ok: true, cost: 0, length: 0, isBridge: false };
 
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
+    ctx.strokeStyle = val.ok ? 'rgba(56, 189, 248, 0.70)' : 'rgba(239, 68, 68, 0.72)';
     ctx.lineWidth = pxW;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
 
-    let totalLen = 0;
     if (Game.roadDrawMode === 'curved' && pts.length === 2) {
       for (let i = 0; i <= 20; i++) {
         const bp = evalQuadBezier(pts[0], pts[1], hov, i / 20);
@@ -549,43 +599,40 @@ export function render() {
         if (i === 0) ctx.moveTo(sc.x, sc.y);
         else ctx.lineTo(sc.x, sc.y);
       }
-      totalLen = Math.hypot(hov.x - pts[0].x, hov.y - pts[0].y);
     } else if (Game.roadDrawMode === 'freehand' && pts.length > 1) {
       for (let i = 0; i < pts.length; i++) {
         const sc = worldToScreen(pts[i].x, pts[i].y);
         if (i === 0) ctx.moveTo(sc.x, sc.y);
-        else {
-          ctx.lineTo(sc.x, sc.y);
-          totalLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
-        }
+        else ctx.lineTo(sc.x, sc.y);
       }
     } else {
       const s0 = worldToScreen(pts[0].x, pts[0].y);
       const s1 = worldToScreen(hov.x, hov.y);
       ctx.moveTo(s0.x, s0.y);
       ctx.lineTo(s1.x, s1.y);
-      totalLen = Math.hypot(hov.x - pts[0].x, hov.y - pts[0].y);
     }
     ctx.stroke();
 
-    // Blueprint cost & length badge near cursor
     const hScr = worldToScreen(hov.x, hov.y);
-    const estCost = Math.max(25, Math.round((totalLen / 40) * spec.costPerUnit * 40));
-    ctx.fillStyle = 'rgba(10, 15, 28, 0.9)';
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 1;
+    const label = val.ok
+      ? `${val.isBridge ? '🌉 ' : ''}${Math.round(val.length)}m · $${val.cost}`
+      : `⚠️ ${val.reason}`;
+    ctx.font = 'bold 11px sans-serif';
+    const boxW = Math.max(96, ctx.measureText(label).width + 16);
+
+    ctx.fillStyle = 'rgba(10, 15, 28, 0.92)';
+    ctx.strokeStyle = val.ok ? '#38bdf8' : '#ef4444';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.roundRect(hScr.x + 12, hScr.y - 26, 94, 22, 6);
+    ctx.roundRect(hScr.x + 12, hScr.y - 28, boxW, 22, 6);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#7dd3fc';
-    ctx.font = 'bold 11px sans-serif';
+    ctx.fillStyle = val.ok ? '#7dd3fc' : '#fca5a5';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`${Math.round(totalLen)}m · $${estCost}`, hScr.x + 18, hScr.y - 15);
+    ctx.fillText(label, hScr.x + 20, hScr.y - 17);
   }
 
-  // Live Underground Pipe/Cable Preview
   if (Game.draftUtil && Game.draftUtil.start && Game.draftUtil.end) {
     const sa = worldToScreen(Game.draftUtil.start.x, Game.draftUtil.start.y);
     const sb = worldToScreen(Game.draftUtil.end.x, Game.draftUtil.end.y);
@@ -596,7 +643,6 @@ export function render() {
     ctx.setLineDash([]);
   }
 
-  // Cursor / Hover Ring & Radius Preview
   if (Game.lastWorldPointer && Game.selectedTool) {
     const wp = Game.lastWorldPointer;
     const tool = Game.selectedTool;

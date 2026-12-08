@@ -1,9 +1,10 @@
-export const APP_VERSION = "0.2.02.0";
+export const APP_VERSION = "0.2.03.0";
 export const GITHUB_REPO = "SabirliUgur/City-on-the-Horizon";
 
 export const WORLD_SIZE = 1440;
 export const HALF_WORLD = WORLD_SIZE * 0.5;
-export const UNIT_SCALE = 1.6; // 40 world units = 64 iso pixels (matches classic scale)
+export const UNIT_SCALE = 1.6;
+export const WORLD_MARGIN = 36;
 
 export const MIN_ZOOM = 0.35;
 export const MAX_ZOOM = 2.6;
@@ -18,12 +19,12 @@ export const SNAP_SEG_DIST = 18;
 export const ROUNDABOUT_RADIUS = 34;
 
 export const ROAD_SPECS = {
-  road_local:       { name: 'Məhəllə yolu', width: 22, costPerUnit: 1.4, lanes: 2, trees: false, oneWay: false, cap: 0.08 },
-  road_oneway:      { name: 'Biristiqamətli yol', width: 20, costPerUnit: 1.8, lanes: 2, trees: false, oneWay: true, cap: 0.055 },
-  road_tree_local:  { name: 'Ağaclı məhəllə yolu', width: 32, costPerUnit: 2.3, lanes: 2, trees: true, oneWay: false, cap: 0.08 },
-  road_avenue:      { name: 'Prospekt', width: 34, costPerUnit: 3.6, lanes: 4, trees: false, oneWay: false, cap: 0.045 },
-  road_tree_avenue: { name: 'Ağaclı prospekt', width: 44, costPerUnit: 5.2, lanes: 4, trees: true, oneWay: false, cap: 0.045 },
-  highway:          { name: 'Xarici Magistral', width: 38, costPerUnit: 0, lanes: 4, trees: false, oneWay: false, cap: 0.035 }
+  road_local:       { name: 'Məhəllə yolu', width: 22, costPerUnit: 1.4, lanes: 2, trees: false, oneWay: false, cap: 0.08, speedLimit: 55 },
+  road_oneway:      { name: 'Biristiqamətli yol', width: 20, costPerUnit: 1.8, lanes: 2, trees: false, oneWay: true, cap: 0.055, speedLimit: 65 },
+  road_tree_local:  { name: 'Ağaclı məhəllə yolu', width: 32, costPerUnit: 2.3, lanes: 2, trees: true, oneWay: false, cap: 0.08, speedLimit: 52 },
+  road_avenue:      { name: 'Prospekt', width: 34, costPerUnit: 3.6, lanes: 4, trees: false, oneWay: false, cap: 0.045, speedLimit: 80 },
+  road_tree_avenue: { name: 'Ağaclı prospekt', width: 44, costPerUnit: 5.2, lanes: 4, trees: true, oneWay: false, cap: 0.045, speedLimit: 75 },
+  highway:          { name: 'Xarici Magistral', width: 38, costPerUnit: 0, lanes: 4, trees: false, oneWay: false, cap: 0.035, speedLimit: 95 }
 };
 
 export const BUILDING_SPECS = {
@@ -57,7 +58,7 @@ export const TOOLS = {
     { id: 'water_pump', name: 'Su nasosu', icon: '💧', cost: 800, buildingType: 'water_pump', desc: 'Təmiz su təchizatı (120 m³)' },
     { id: 'sewage_plant', name: 'Kanalizasiya', icon: '🚽', cost: 900, buildingType: 'sewage_plant', desc: 'Çirkab suların təmizlənməsi (120 m³)' },
     { id: 'pipe', name: 'Boru', icon: '🚰', cost: 25, underground: 'pipe', desc: 'Yeraltı su/kanalizasiya borusu (135m əhatə)' },
-    { id: 'bus_stop', name: 'Avtobus', icon: '🚌', cost: 300, buildingType: 'bus_stop', desc: 'Yol kənarına dayanacaq yerləşdirin' }
+    { id: 'bus_stop', name: 'Avtobus', icon: '🚌', cost: 300, buildingType: 'bus_stop', desc: 'Yol kənarına dayanacaq yerləşdirin (Avtobus xətti)' }
   ],
   civic: [
     { id: 'park', name: 'Park', icon: '🌳', cost: 200, buildingType: 'park', radius: 160, desc: 'Məmnuniyyət ↑, çirklənmə ↓' },
