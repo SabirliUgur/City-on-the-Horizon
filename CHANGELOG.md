@@ -1,6 +1,10 @@
 # 📋 Versiya Tarixçəsi (Changelog)
 
-
+## [v0.2.09.0] — 2026-12-09
+### Düzəlişlər və Yeniliklər
+* **95% Yüklənmə Donması Həll Edildi:** `hud.js` və `renderer.js` modulları təmizləndi, silinmiş düymə istinadları aradan qaldırıldı.
+* **Ağıllı Bina Rəngləri:** Binalar yalnız **Zonalar** bölməsində RCI rənglərində, digər vaxtlarda isə real memarlıq tonlarında görünür.
+* **Yol Bucağı və Köçürmə (Relocate):** Yol çəkərkən kəsişmə bucağı (`°`) əlavə edildi, uzun basaraq bina sürüşdürmə və sahil kənarı su/kanalizasiya tikintisi düzəldildi.
 
 ## [v0.2.08.0] — 2026-12-08
 ### Qrafika, UX və Qayda Düzəlişləri

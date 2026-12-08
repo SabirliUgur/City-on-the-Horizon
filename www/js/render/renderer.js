@@ -1,3 +1,4 @@
+import { evalQuadBezier, getPointAlongSamples } from '../world/roads.js';
 import {
   WORLD_SIZE, UNIT_SCALE, PIPE_COVERAGE_RADIUS, ROUNDABOUT_RADIUS,
   ROAD_SPECS, BUILDING_SPECS
