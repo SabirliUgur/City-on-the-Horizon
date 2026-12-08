@@ -3,13 +3,13 @@ import {
   ROAD_SPECS
 } from '../core/config.js';
 import {
-  Game, clamp, lerp, riverCenterX, getElevationAt,
-  getConnectedSegments, getPollutionAt, getLandValueAt
+  Game, clamp, lerp, riverCenterX, getElevationAt, getNightFactor,
+  getNodeById, getConnectedSegments, getPollutionAt, getLandValueAt
 } from '../core/state.js';
 import {
   worldToScreen, getWorldDepth, getOrientedCornersScreen
 } from './camera.js';
-import { evalQuadBezier } from '../world/roads.js';
+import { evalQuadBezier, getPointAlongSamples } from '../world/roads.js';
 
 function drawPoly(ctx, pts, fill, stroke, lineWidth = 1) {
   ctx.beginPath();
@@ -22,12 +22,15 @@ function drawPoly(ctx, pts, fill, stroke, lineWidth = 1) {
 
 function drawGroundShadow(ctx, wx, wy, w, d, angle, baseElev) {
   if (Game.undergroundMode) return;
+  const nf = getNightFactor();
+  if (nf > 0.7) return;
   const shadowPts = getOrientedCornersScreen(wx + 4, wy + 5, w * 1.04, d * 1.04, angle, baseElev);
-  drawPoly(ctx, shadowPts, 'rgba(6, 12, 18, 0.28)');
+  drawPoly(ctx, shadowPts, `rgba(6, 12, 18, ${(0.28 * (1 - nf)).toFixed(2)})`);
 }
 
 function drawOrientedBox(ctx, wx, wy, w, d, angle, h, colorTop, colorLeft, colorRight, styleOpts = {}, elev = null) {
   const z = Game.camera.zoom;
+  const nf = getNightFactor();
   const baseElev = elev !== null ? elev : getElevationAt(wx, wy);
   if (styleOpts.shadow !== false) {
     drawGroundShadow(ctx, wx, wy, w, d, angle, baseElev);
@@ -61,7 +64,9 @@ function drawOrientedBox(ctx, wx, wy, w, d, angle, h, colorTop, colorLeft, color
 
     if (styleOpts.windows && h >= 15 && z >= 0.45) {
       const rows = Math.floor(h / 8.5);
-      ctx.fillStyle = styleOpts.glassTower ? 'rgba(186, 230, 253, 0.72)' : 'rgba(254, 240, 138, 0.85)';
+      ctx.fillStyle = nf > 0.25
+        ? 'rgba(254, 240, 138, 0.96)'
+        : (styleOpts.glassTower ? 'rgba(186, 230, 253, 0.72)' : 'rgba(254, 240, 138, 0.78)');
       const winSize = Math.max(1.5, 2.2 * z);
       for (let r = 0; r < rows; r++) {
         const ty = (r + 0.5) / rows;
@@ -76,7 +81,6 @@ function drawOrientedBox(ctx, wx, wy, w, d, angle, h, colorTop, colorLeft, color
     }
   }
 
-  // Roof variations (Gabled house roof, tiered skyscraper crown, or flat roof)
   if (styleOpts.pitchedRoof) {
     const ridgeA = { x: (topPts[0].x + topPts[3].x) * 0.5, y: (topPts[0].y + topPts[3].y) * 0.5 - 6.5 * z };
     const ridgeB = { x: (topPts[1].x + topPts[2].x) * 0.5, y: (topPts[1].y + topPts[2].y) * 0.5 - 6.5 * z };
@@ -102,7 +106,7 @@ function drawOrientedBox(ctx, wx, wy, w, d, angle, h, colorTop, colorLeft, color
 function drawTreeAt(ctx, wx, wy, r, variant) {
   const z = Game.camera.zoom;
   const scr = worldToScreen(wx, wy);
-  ctx.fillStyle = 'rgba(6, 12, 18, 0.24)';
+  ctx.fillStyle = 'rgba(6, 12, 18, 0.22)';
   ctx.beginPath();
   ctx.ellipse(scr.x + 2.5 * z, scr.y + 1 * z, r * 0.9 * z, r * 0.45 * z, 0, 0, Math.PI * 2);
   ctx.fill();
@@ -120,106 +124,98 @@ function drawTreeAt(ctx, wx, wy, r, variant) {
   ctx.fill();
 }
 
-function drawSegmentFlat(ctx, seg) {
-  if (!seg.samples || seg.samples.length < 2) return;
-  const z = Game.camera.zoom;
-  const spec = ROAD_SPECS[seg.type] || ROAD_SPECS.road_local;
-  const pxScale = UNIT_SCALE * z * 0.70710678;
+function traceSamplesPath(ctx, samples, startIdx = 0, endIdx = null) {
+  const last = endIdx !== null ? endIdx : samples.length - 1;
+  ctx.beginPath();
+  for (let i = startIdx; i <= last; i++) {
+    const sp = samples[i];
+    const p = worldToScreen(sp.x, sp.y, sp.elev);
+    if (i === startIdx) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
+  }
+}
 
-  const trace = () => {
+function drawZebraCrosswalk(ctx, cx, cy, angle, asphaltWidth, elev) {
+  const z = Game.camera.zoom;
+  if (z < 0.55) return;
+  const stripes = asphaltWidth >= 28 ? 5 : 4;
+  const span = asphaltWidth * 0.76;
+  const nx = -Math.sin(angle);
+  const ny = Math.cos(angle);
+  const tx = Math.cos(angle);
+  const ty = Math.sin(angle);
+
+  ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
+  ctx.lineWidth = Math.max(1.4, 2.2 * z);
+  ctx.lineCap = 'butt';
+
+  for (let i = 0; i < stripes; i++) {
+    const off = -span * 0.5 + (i + 0.5) * (span / stripes);
+    const sx = cx + nx * off;
+    const sy = cy + ny * off;
+    const p1 = worldToScreen(sx - tx * 3.2, sy - ty * 3.2, elev);
+    const p2 = worldToScreen(sx + tx * 3.2, sy + ty * 3.2, elev);
     ctx.beginPath();
-    for (let i = 0; i < seg.samples.length; i++) {
-      const sp = seg.samples[i];
-      const p = worldToScreen(sp.x, sp.y, sp.elev);
-      if (i === 0) ctx.moveTo(p.x, p.y);
-      else ctx.lineTo(p.x, p.y);
-    }
-  };
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.stroke();
+  }
+}
+
+// Global Multi-Pass Road Renderer -> Seamless Asphalt Merges + Clean Intersections + Crosswalks
+function drawAllRoadsSeamless(ctx) {
+  const z = Game.camera.zoom;
+  const pxScale = UNIT_SCALE * z * 0.70710678;
 
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  if (seg.isBridge) {
-    for (let i = 2; i < seg.samples.length - 2; i += 4) {
-      const sp = seg.samples[i];
-      const pDeck = worldToScreen(sp.x, sp.y, sp.elev);
-      const pWater = worldToScreen(sp.x, sp.y);
-      const pierH = Math.max(4, pWater.y - pDeck.y);
-      ctx.fillStyle = '#475569';
-      ctx.fillRect(pDeck.x - 2.5 * z, pDeck.y, 5 * z, pierH);
-    }
-    trace();
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = (spec.width + 6) * pxScale;
-    ctx.stroke();
-  }
-
-  if (spec.trees && !seg.isBridge) {
-    trace();
-    ctx.strokeStyle = '#2d7a47';
-    ctx.lineWidth = spec.width * pxScale;
-    ctx.stroke();
-  }
-
-  const asphaltW = spec.trees ? spec.width * 0.68 : spec.width;
-  trace();
-  ctx.strokeStyle = seg.type === 'highway' ? '#181d28' : (spec.lanes === 4 ? '#222733' : '#333946');
-  ctx.lineWidth = asphaltW * pxScale;
-  ctx.stroke();
-
-  trace();
-  ctx.strokeStyle = seg.type === 'highway' || spec.lanes === 4
-    ? 'rgba(250, 204, 21, 0.24)'
-    : 'rgba(255, 255, 255, 0.16)';
-  ctx.lineWidth = Math.max(1, 1.3 * z);
-  if (spec.lanes === 2 && !spec.oneWay) ctx.setLineDash([7 * z, 9 * z]);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  if (spec.oneWay && seg.length > 35) {
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.44)';
-    ctx.lineWidth = Math.max(1.4, 1.8 * z);
-    for (let i = 1; i < seg.samples.length - 1; i += 3) {
-      const sp = seg.samples[i];
-      const cosA = Math.cos(sp.angle), sinA = Math.sin(sp.angle);
-      const tip = worldToScreen(sp.x + cosA * 6, sp.y + sinA * 6, sp.elev);
-      const back = worldToScreen(sp.x - cosA * 6, sp.y - sinA * 6, sp.elev);
-      const left = worldToScreen(sp.x - sinA * 4, sp.y + cosA * 4, sp.elev);
-      const right = worldToScreen(sp.x + sinA * 4, sp.y - cosA * 4, sp.elev);
-      ctx.beginPath();
-      ctx.moveTo(back.x, back.y);
-      ctx.lineTo(tip.x, tip.y);
-      ctx.moveTo(left.x, left.y);
-      ctx.lineTo(tip.x, tip.y);
-      ctx.lineTo(right.x, right.y);
+  // PASS A: Bridge Piers, Bridge Outer Decks & Tree-Road Green Boulevards
+  for (const seg of Game.segments) {
+    if (!seg.samples || seg.samples.length < 2) continue;
+    const spec = ROAD_SPECS[seg.type] || ROAD_SPECS.road_local;
+    if (seg.isBridge) {
+      for (let i = 2; i < seg.samples.length - 2; i += 4) {
+        const sp = seg.samples[i];
+        const pDeck = worldToScreen(sp.x, sp.y, sp.elev);
+        const pWater = worldToScreen(sp.x, sp.y);
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(pDeck.x - 2.5 * z, pDeck.y, 5 * z, Math.max(4, pWater.y - pDeck.y));
+      }
+      traceSamplesPath(ctx, seg.samples);
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = (spec.width + 6) * pxScale;
+      ctx.stroke();
+    } else if (spec.trees) {
+      traceSamplesPath(ctx, seg.samples);
+      ctx.strokeStyle = '#2d7a47';
+      ctx.lineWidth = spec.width * pxScale;
       ctx.stroke();
     }
   }
 
-  if (Game.overlay === 'traffic') {
-    trace();
-    const col = seg.traffic < 0.3 ? 'rgba(74, 222, 128, 0.55)'
-      : seg.traffic < 0.7 ? 'rgba(250, 204, 21, 0.65)'
-      : 'rgba(239, 68, 68, 0.78)';
-    ctx.strokeStyle = col;
+  // PASS B: Unified Asphalt Surface across ALL segments + Seamless Junction Fillets
+  for (const seg of Game.segments) {
+    if (!seg.samples || seg.samples.length < 2) continue;
+    const spec = ROAD_SPECS[seg.type] || ROAD_SPECS.road_local;
+    const asphaltW = spec.trees ? spec.width * 0.68 : spec.width;
+    traceSamplesPath(ctx, seg.samples);
+    ctx.strokeStyle = seg.type === 'highway' ? '#181d28' : (spec.lanes === 4 ? '#222733' : '#333946');
     ctx.lineWidth = asphaltW * pxScale;
     ctx.stroke();
   }
 
-  ctx.restore();
-}
-
-function drawJunctionPads(ctx) {
-  const z = Game.camera.zoom;
-  const pxScale = UNIT_SCALE * z * 0.70710678;
-
+  // Junction asphalt fillets & roundabout aprons (blends multi-way joints seamlessly)
   for (const node of Game.nodes) {
-    if (node.isRoundabout) continue;
     const conn = getConnectedSegments(node.id);
-    if (conn.length < 3) continue;
+    if (node.isRoundabout) {
+      drawRoundaboutFlat(ctx, node);
+      continue;
+    }
+    if (conn.length < 2) continue;
 
-    let maxW = 20;
+    let maxW = 18;
     let isAve = false;
     for (const s of conn) {
       const spec = ROAD_SPECS[s.type] || ROAD_SPECS.road_local;
@@ -227,27 +223,92 @@ function drawJunctionPads(ctx) {
       if (aw > maxW) maxW = aw;
       if (spec.lanes === 4) isAve = true;
     }
-
     const scr = worldToScreen(node.x, node.y);
-    const rx = maxW * 0.52 * pxScale;
+    const rx = maxW * 0.54 * pxScale;
     const ry = rx * Game.camera.pitch;
-
     ctx.fillStyle = isAve ? '#222733' : '#333946';
     ctx.beginPath();
     ctx.ellipse(scr.x, scr.y, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
+  }
 
-    // Subtle crosswalk ring at major intersections
-    if (z > 0.65) {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-      ctx.lineWidth = Math.max(1.2, 2 * z);
-      ctx.setLineDash([3 * z, 4 * z]);
-      ctx.beginPath();
-      ctx.ellipse(scr.x, scr.y, rx * 1.15, ry * 1.15, 0, 0, Math.PI * 2);
+  // PASS C: Trimmed Center Lane Markings (Stopped cleanly BEFORE intersections & roundabouts!)
+  for (const seg of Game.segments) {
+    if (!seg.samples || seg.samples.length < 2) continue;
+    const spec = ROAD_SPECS[seg.type] || ROAD_SPECS.road_local;
+    const n0 = getNodeById(seg.startId);
+    const n1 = getNodeById(seg.endId);
+    const c0 = n0 ? getConnectedSegments(n0.id).length : 0;
+    const c1 = n1 ? getConnectedSegments(n1.id).length : 0;
+
+    // Trim centerlines back from junctions (3+ arms) and roundabouts
+    const trimStartDist = (n0 && n0.isRoundabout) ? 14 : (c0 >= 3 ? 22 : 0);
+    const trimEndDist = (n1 && n1.isRoundabout) ? 14 : (c1 >= 3 ? 22 : 0);
+
+    const usable = seg.samples.filter(sp => sp.dist >= trimStartDist && sp.dist <= seg.length - trimEndDist);
+    if (usable.length >= 2) {
+      traceSamplesPath(ctx, usable);
+      ctx.strokeStyle = seg.type === 'highway' || spec.lanes === 4
+        ? 'rgba(250, 204, 21, 0.26)'
+        : 'rgba(255, 255, 255, 0.18)';
+      ctx.lineWidth = Math.max(1, 1.3 * z);
+      if (spec.lanes === 2 && !spec.oneWay) ctx.setLineDash([7 * z, 9 * z]);
       ctx.stroke();
       ctx.setLineDash([]);
     }
+
+    // One-way chevrons
+    if (spec.oneWay && seg.length > 42) {
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+      ctx.lineWidth = Math.max(1.4, 1.8 * z);
+      for (let i = 2; i < seg.samples.length - 2; i += 3) {
+        const sp = seg.samples[i];
+        const cosA = Math.cos(sp.angle), sinA = Math.sin(sp.angle);
+        const tip = worldToScreen(sp.x + cosA * 6, sp.y + sinA * 6, sp.elev);
+        const back = worldToScreen(sp.x - cosA * 6, sp.y - sinA * 6, sp.elev);
+        const left = worldToScreen(sp.x - sinA * 4, sp.y + cosA * 4, sp.elev);
+        const right = worldToScreen(sp.x + sinA * 4, sp.y - cosA * 4, sp.elev);
+        ctx.beginPath();
+        ctx.moveTo(back.x, back.y); ctx.lineTo(tip.x, tip.y);
+        ctx.moveTo(left.x, left.y); ctx.lineTo(tip.x, tip.y); ctx.lineTo(right.x, right.y);
+        ctx.stroke();
+      }
+    }
   }
+
+  // PASS D: Zebra Crosswalks at Every Intersection (3+ roads) & Roundabout Entry!
+  for (const node of Game.nodes) {
+    const conn = getConnectedSegments(node.id);
+    const needsCrosswalk = node.isRoundabout ? conn.length >= 1 : conn.length >= 3;
+    if (!needsCrosswalk) continue;
+
+    for (const seg of conn) {
+      if (seg.isBridge || seg.type === 'highway' || seg.length < 28) continue;
+      const spec = ROAD_SPECS[seg.type] || ROAD_SPECS.road_local;
+      const asphaltW = spec.trees ? spec.width * 0.68 : spec.width;
+      const stepBack = node.isRoundabout ? 10 : Math.max(17, asphaltW * 0.62);
+      const dAlong = seg.startId === node.id ? stepBack : (seg.length - stepBack);
+      const pt = getPointAlongSamples(seg.samples, clamp(dAlong, 2, seg.length - 2));
+      drawZebraCrosswalk(ctx, pt.x, pt.y, pt.angle, asphaltW, pt.elev);
+    }
+  }
+
+  // PASS E: Traffic Overlay
+  if (Game.overlay === 'traffic') {
+    for (const seg of Game.segments) {
+      if (!seg.samples || seg.samples.length < 2) continue;
+      const spec = ROAD_SPECS[seg.type] || ROAD_SPECS.road_local;
+      const asphaltW = spec.trees ? spec.width * 0.68 : spec.width;
+      traceSamplesPath(ctx, seg.samples);
+      ctx.strokeStyle = seg.traffic < 0.3 ? 'rgba(74, 222, 128, 0.55)'
+        : seg.traffic < 0.7 ? 'rgba(250, 204, 21, 0.65)'
+        : 'rgba(239, 68, 68, 0.78)';
+      ctx.lineWidth = asphaltW * pxScale;
+      ctx.stroke();
+    }
+  }
+
+  ctx.restore();
 }
 
 function drawRoundaboutFlat(ctx, node) {
@@ -317,6 +378,7 @@ export function render() {
   const z = Game.camera.zoom;
   const ug = Game.undergroundMode;
   const cam = Game.camera;
+  const nf = getNightFactor();
 
   ctx.clearRect(0, 0, W, H);
 
@@ -338,7 +400,7 @@ export function render() {
   ];
   drawPoly(ctx, worldCorners, ug ? '#0c1624' : '#23753d');
 
-  // Topographic Elevation Shading & Contour Lines
+  // Topographic Elevation Shading
   const step = 120;
   for (let y = -240; y < WORLD_SIZE + 240; y += step) {
     for (let x = -240; x < WORLD_SIZE + 240; x += step) {
@@ -364,13 +426,7 @@ export function render() {
     }
   }
 
-  drawPoly(
-    ctx,
-    worldCorners,
-    null,
-    ug ? 'rgba(56, 189, 248, 0.45)' : 'rgba(250, 204, 21, 0.35)',
-    1.8
-  );
+  drawPoly(ctx, worldCorners, null, ug ? 'rgba(56, 189, 248, 0.45)' : 'rgba(250, 204, 21, 0.35)', 1.8);
 
   const hx = WORLD_SIZE * 0.68;
   const hStart = worldToScreen(hx, WORLD_SIZE - 12);
@@ -384,7 +440,6 @@ export function render() {
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-
   ctx.beginPath();
   for (let y = -EXT; y <= WORLD_SIZE + EXT; y += 30) {
     const p = worldToScreen(riverCenterX(y), y);
@@ -462,14 +517,10 @@ export function render() {
     ctx.restore();
   }
 
-  // 5. ROADS, JUNCTION PADS & ROUNDABOUTS
+  // 5. SEAMLESS ROADS & CROSSWALKS
   ctx.save();
   ctx.globalAlpha = ug ? 0.28 : 1.0;
-  for (const seg of Game.segments) drawSegmentFlat(ctx, seg);
-  drawJunctionPads(ctx);
-  for (const node of Game.nodes) {
-    if (node.isRoundabout) drawRoundaboutFlat(ctx, node);
-  }
+  drawAllRoadsSeamless(ctx);
   ctx.restore();
 
   if (Game.selectedTool && Game.selectedTool.roadType) {
@@ -501,18 +552,11 @@ export function render() {
 
   // 7. DEPTH-SORTED 3D OBJECTS
   const renderables = [];
-
-  for (const tr of Game.trees) {
-    renderables.push({ kind: 'tree', depth: getWorldDepth(tr.x, tr.y), tr });
-  }
+  for (const tr of Game.trees) renderables.push({ kind: 'tree', depth: getWorldDepth(tr.x, tr.y), tr });
   for (const l of Game.lots) {
-    if (l.zone) {
-      renderables.push({ kind: 'zoneLot', depth: getWorldDepth(l.x, l.y), l });
-    }
+    if (l.zone) renderables.push({ kind: 'zoneLot', depth: getWorldDepth(l.x, l.y), l });
   }
-  for (const b of Game.buildings) {
-    renderables.push({ kind: 'civicBuilding', depth: getWorldDepth(b.x, b.y), b });
-  }
+  for (const b of Game.buildings) renderables.push({ kind: 'civicBuilding', depth: getWorldDepth(b.x, b.y), b });
 
   if (z > 0.5) {
     for (const seg of Game.segments) {
@@ -531,6 +575,7 @@ export function render() {
     }
   }
 
+  const activeVehicles = [];
   if (!ug) {
     for (const v of Game.vehicles) {
       const seg = Game.segments.find(s => s.id === v.segId);
@@ -543,6 +588,7 @@ export function render() {
       }
       const rx = v.x - Math.sin(v.angle) * laneOff;
       const ry = v.y + Math.cos(v.angle) * laneOff;
+      activeVehicles.push({ v, rx, ry });
       renderables.push({ kind: 'vehicle', depth: getWorldDepth(rx, ry), v, rx, ry });
     }
   }
@@ -577,7 +623,6 @@ export function render() {
         };
         drawOrientedBox(ctx, l.x, l.y, l.w * 0.76, l.d * 0.76, l.angle, h, pal[0], pal[1], pal[2], styleOpts);
 
-        // Industrial smokestack
         if (l.zone === 'I') {
           const scr = worldToScreen(l.x, l.y);
           ctx.fillStyle = '#475569';
@@ -613,6 +658,8 @@ export function render() {
         ctx.fillStyle = '#dc2626';
         ctx.fillRect(scr.x - 6 * z, scr.y - 36 * z, 4 * z, 14 * z);
         ctx.fillRect(scr.x + 4 * z, scr.y - 36 * z, 4 * z, 14 * z);
+      } else if (b.type === 'solar_plant') {
+        drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#38bdf8', '#0284c7', '#1e3a8a', {});
       } else if (b.type === 'water_pump') {
         drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#60a5fa', '#2563eb', '#1e40af', {});
       } else if (b.type === 'sewage_plant') {
@@ -624,15 +671,25 @@ export function render() {
         drawTreeAt(ctx, b.x + 8, b.y + 4, 6.2, 0.8);
       } else if (b.type === 'school') {
         drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#fbbf24', '#d97706', '#b45309', { windows: true });
-        if (!ug) {
-          const alerts = [];
-          if (!b.powered) alerts.push('⚡');
-          if (!b.watered) alerts.push('💧');
-          if (!b.sewaged) alerts.push('🚽');
-          if (alerts.length > 0) drawStatusBadge(ctx, b.x, b.y, b.h, alerts);
-        }
+      } else if (b.type === 'hospital') {
+        drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#f8fafc', '#cbd5e1', '#94a3b8', { windows: true });
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(scr.x - 6 * z, scr.y - (b.h + 2) * z, 12 * z, 3.5 * z);
+        ctx.fillRect(scr.x - 1.8 * z, scr.y - (b.h + 6) * z, 3.6 * z, 11.5 * z);
+      } else if (b.type === 'fire_station') {
+        drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#ef4444', '#dc2626', '#991b1b', { windows: true });
+      } else if (b.type === 'police_station') {
+        drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#3b82f6', '#1d4ed8', '#1e3a8a', { windows: true });
       } else if (b.type === 'bus_stop') {
         drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#facc15', '#3b82f6', '#1d4ed8', {});
+      }
+
+      if (!ug && ['school', 'hospital', 'fire_station', 'police_station'].includes(b.type)) {
+        const alerts = [];
+        if (!b.powered) alerts.push('⚡');
+        if (!b.watered) alerts.push('💧');
+        if (!b.sewaged) alerts.push('🚽');
+        if (alerts.length > 0) drawStatusBadge(ctx, b.x, b.y, b.h, alerts);
       }
     } else if (item.kind === 'vehicle') {
       ctx.globalAlpha = 1.0;
@@ -656,22 +713,58 @@ export function render() {
   }
   ctx.restore();
 
-  // 8. AMBIENT DRIFTING CLOUD SHADOWS (Atmosphere & Depth)
-  if (!ug) {
+  // 8. DAY / NIGHT LIGHTING & HEADLIGHTS
+  if (!ug && nf > 0.04) {
     ctx.save();
-    for (let i = 0; i < 3; i++) {
-      const cx = ((Game.animTime * 14 + i * 520) % (WORLD_SIZE + 600)) - 300;
-      const cy = 220 + i * 380;
-      const cScr = worldToScreen(cx, cy);
-      ctx.fillStyle = 'rgba(7, 13, 24, 0.14)';
+    ctx.fillStyle = `rgba(7, 13, 34, ${(nf * 0.56).toFixed(2)})`;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Streetlamps along roads
+    if (z > 0.48) {
+      for (const seg of Game.segments) {
+        if (!seg.samples) continue;
+        for (let i = 2; i < seg.samples.length - 1; i += 4) {
+          const sp = seg.samples[i];
+          const p = worldToScreen(sp.x, sp.y, sp.elev);
+          const grad = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, 18 * z);
+          grad.addColorStop(0, `rgba(253, 224, 71, ${(0.34 * nf).toFixed(2)})`);
+          grad.addColorStop(1, 'rgba(253, 224, 71, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 18 * z, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    // Vehicle Headlights & Taillights
+    for (const av of activeVehicles) {
+      const cosA = Math.cos(av.v.angle);
+      const sinA = Math.sin(av.v.angle);
+      const elev = av.v.elev || getElevationAt(av.rx, av.ry);
+      const front = worldToScreen(av.rx + cosA * 12, av.ry + sinA * 12, elev);
+      const rear = worldToScreen(av.rx - cosA * 5, av.ry - sinA * 5, elev);
+
+      const hGrad = ctx.createRadialGradient(front.x, front.y, 1, front.x, front.y, 14 * z);
+      hGrad.addColorStop(0, `rgba(254, 249, 195, ${(0.65 * nf).toFixed(2)})`);
+      hGrad.addColorStop(1, 'rgba(254, 249, 195, 0)');
+      ctx.fillStyle = hGrad;
       ctx.beginPath();
-      ctx.ellipse(cScr.x, cScr.y, 170 * z, 95 * z * cam.pitch, 0.2, 0, Math.PI * 2);
+      ctx.arc(front.x, front.y, 14 * z, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = `rgba(239, 68, 68, ${(0.85 * nf).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(rear.x, rear.y, Math.max(1.5, 2.2 * z), 0, Math.PI * 2);
       ctx.fill();
     }
+
     ctx.restore();
   }
 
-  // 9. LIVE BLUEPRINT PREVIEWS
+  // 9. LIVE BLUEPRINT PREVIEWS & ADJUSTABLE HANDLES
   ctx.save();
   ctx.globalAlpha = 1.0;
 
@@ -699,15 +792,16 @@ export function render() {
     const pxW = spec.width * UNIT_SCALE * z * 0.70710678;
     const val = Game.draftRoad.validation || { ok: true, cost: 0, length: 0, isBridge: false };
 
-    ctx.strokeStyle = val.ok ? 'rgba(56, 189, 248, 0.70)' : 'rgba(239, 68, 68, 0.72)';
+    ctx.strokeStyle = val.ok ? 'rgba(56, 189, 248, 0.75)' : 'rgba(239, 68, 68, 0.75)';
     ctx.lineWidth = pxW;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
 
-    if (Game.roadDrawMode === 'curved' && pts.length === 2) {
-      for (let i = 0; i <= 20; i++) {
-        const bp = evalQuadBezier(pts[0], pts[1], hov, i / 20);
+    if (Game.roadDrawMode === 'curved' && pts.length >= 2) {
+      const endPt = pts.length === 3 ? pts[2] : hov;
+      for (let i = 0; i <= 22; i++) {
+        const bp = evalQuadBezier(pts[0], pts[1], endPt, i / 22);
         const sc = worldToScreen(bp.x, bp.y);
         if (i === 0) ctx.moveTo(sc.x, sc.y);
         else ctx.lineTo(sc.x, sc.y);
@@ -726,24 +820,41 @@ export function render() {
     }
     ctx.stroke();
 
-    const hScr = worldToScreen(hov.x, hov.y);
-    const label = val.ok
-      ? `${val.isBridge ? '🌉 ' : ''}${Math.round(val.length)}m · $${val.cost}`
-      : `⚠️ ${val.reason}`;
-    ctx.font = 'bold 11px sans-serif';
-    const boxW = Math.max(96, ctx.measureText(label).width + 16);
+    // Draw adjustable node handles when draftRoad is readyToConfirm
+    if (Game.draftRoad.readyToConfirm) {
+      const handlePts = Game.roadDrawMode === 'curved' && pts.length === 3
+        ? [pts[0], pts[1], pts[2]]
+        : [pts[0], hov];
+      handlePts.forEach((hp, idx) => {
+        const hs = worldToScreen(hp.x, hp.y);
+        ctx.fillStyle = idx === 1 && handlePts.length === 3 ? '#facc15' : '#38bdf8';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(hs.x, hs.y, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      });
+    } else {
+      const hScr = worldToScreen(hov.x, hov.y);
+      const label = val.ok
+        ? `${val.isBridge ? '🌉 ' : ''}${Math.round(val.length)}m · $${val.cost}`
+        : `⚠️ ${val.reason}`;
+      ctx.font = 'bold 11px sans-serif';
+      const boxW = Math.max(96, ctx.measureText(label).width + 16);
 
-    ctx.fillStyle = 'rgba(10, 15, 28, 0.92)';
-    ctx.strokeStyle = val.ok ? '#38bdf8' : '#ef4444';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.roundRect(hScr.x + 12, hScr.y - 28, boxW, 22, 6);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = val.ok ? '#7dd3fc' : '#fca5a5';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, hScr.x + 20, hScr.y - 17);
+      ctx.fillStyle = 'rgba(10, 15, 28, 0.92)';
+      ctx.strokeStyle = val.ok ? '#38bdf8' : '#ef4444';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(hScr.x + 12, hScr.y - 28, boxW, 22, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = val.ok ? '#7dd3fc' : '#fca5a5';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, hScr.x + 20, hScr.y - 17);
+    }
   }
 
   if (Game.draftUtil && Game.draftUtil.start && Game.draftUtil.end) {
@@ -756,7 +867,7 @@ export function render() {
     ctx.setLineDash([]);
   }
 
-  if (Game.lastWorldPointer && Game.selectedTool) {
+  if (Game.lastWorldPointer && Game.selectedTool && !Game.draftRoad?.readyToConfirm) {
     const wp = Game.lastWorldPointer;
     const tool = Game.selectedTool;
     const hov = Game.draftRoad?.hover || wp;

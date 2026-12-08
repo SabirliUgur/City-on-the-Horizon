@@ -15,21 +15,26 @@ export const Game = {
   },
 
   deviceMode: 'pc',
+  lightingMode: 'auto', // 'auto' | 'day' | 'night'
+  soundEnabled: true,
   keysPressed: new Set(),
 
   nextId: 1,
-  nodes: [],      // { id, x, y, isRoundabout, isExternal }
-  segments: [],   // { id, startId, endId, ctrlX, ctrlY, type, traffic, samples, length, isBridge }
-  lots: [],       // { id, segId, side, idx, x, y, angle, w, d, zone, level, powered, watered, sewaged, variant }
-  buildings: [],  // { id, type, x, y, angle, w, d, h, powered, watered, sewaged }
-  trees: [],      // { x, y, r, variant }
-  utilNodes: [],  // { id, x, y }
-  utilEdges: [],  // { id, aId, bId, kind: 'pipe'|'cable', active }
+  nodes: [],
+  segments: [],
+  lots: [],
+  buildings: [],
+  trees: [],
+  utilNodes: [],
+  utilEdges: [],
   busStops: [],
   vehicles: [],
 
   tick: 0,
   animTime: 0,
+  timeOfDay: 9.5, // 0..24 hours
+  dayCount: 1,
+  milestoneIdx: 0,
   lastFrameTime: 0,
   lastTickTime: 0,
   speed: 1,
@@ -61,7 +66,8 @@ export const Game = {
   overlay: null,
   undergroundMode: false,
 
-  draftRoad: null,
+  // Draft road awaiting explicit Confirm / Cancel
+  draftRoad: null, // { points, hover, readyToConfirm, dragHandle, validation }
   draftUtil: null,
   isPanning: false,
   isRotating: false,
@@ -82,7 +88,7 @@ export const Game = {
   pinchCamStartPitch: DEFAULT_PITCH,
   pinchMidWorld: null,
 
-  saveKey: 'cityOnHorizon_v2_4_topo',
+  saveKey: 'cityOnHorizon_v2_6_release',
 
   hooks: {
     updateHUD: () => {},
@@ -96,6 +102,9 @@ export const Game = {
     activatePanMode: () => {},
     toggleUndergroundMode: () => {},
     setGameSpeed: () => {},
+    updateRoadConfirmUI: () => {},
+    renderToolGrid: () => {},
+    playSfx: () => {},
     haptic: () => {}
   }
 };
@@ -116,17 +125,24 @@ export function fmtMoney(n) {
   return (n < 0 ? '-' : '') + '$' + s;
 }
 
+export function getNightFactor() {
+  if (Game.lightingMode === 'day') return 0;
+  if (Game.lightingMode === 'night') return 1;
+  const t = Game.timeOfDay;
+  if (t >= 20.5 || t < 5.0) return 1;
+  if (t >= 18.0 && t < 20.5) return (t - 18.0) / 2.5;
+  if (t >= 5.0 && t < 7.5) return 1 - (t - 5.0) / 2.5;
+  return 0;
+}
+
 export function inWorldBounds(x, y, margin = WORLD_MARGIN) {
   return x >= margin && y >= margin && x <= WORLD_SIZE - margin && y <= WORLD_SIZE - margin;
 }
 
-// --- HYDROLOGICAL & TOPOGRAPHICAL ENGINE ---
-// River flows from Northern Highlands (y < 0, +16m) down to Southern Delta (y > 1440, +1m)
 export function riverCenterX(y) {
   return WORLD_SIZE * 0.34 + Math.sin(y * 0.008) * 110 + Math.cos(y * 0.0035) * 75;
 }
 
-// River widens as it descends from narrow highland gorge (38m) to wide lowland plain (64m)
 export function getRiverHalfWidthAt(y) {
   const t = clamp(y / WORLD_SIZE, 0, 1);
   return lerp(38, 64, t) + Math.sin(y * 0.015) * 6;
@@ -137,7 +153,6 @@ export function getRiverWaterLevelAt(y) {
   return 13.5 * (1 - t) + 1.5;
 }
 
-// Hydrological flow velocity (m/s) driven by slope & channel narrowing
 export function getRiverFlowSpeedAt(y) {
   const hw = getRiverHalfWidthAt(y);
   const slopeFactor = 1.25 - 0.45 * clamp(y / WORLD_SIZE, 0, 1);
@@ -152,26 +167,13 @@ export function isWaterAt(x, y) {
   return getRiverDist(x, y) < getRiverHalfWidthAt(y);
 }
 
-export function isSandAt(x, y) {
-  const d = getRiverDist(x, y);
-  const hw = getRiverHalfWidthAt(y);
-  return d >= hw && d < hw + 24;
-}
-
-// Continuous 2.5D Terrain Heightfield (meters above sea level)
 export function getElevationAt(x, y) {
   const waterLvl = getRiverWaterLevelAt(y);
   const d = getRiverDist(x, y);
   const hw = getRiverHalfWidthAt(y);
+  if (d <= hw) return waterLvl;
 
-  if (d <= hw) {
-    return waterLvl;
-  }
-
-  // Valley banks rise smoothly away from river channel
   const valleyRise = smoothstep(hw, hw + 280, d) * 12;
-
-  // Regional hills: Northern highlands + Eastern ridge + gentle rolling hills
   const northHighland = smoothstep(520, -250, y) * 14;
   const eastRidge = smoothstep(880, 1450, x) * 11;
   const westHills = smoothstep(320, -250, x) * 9;
@@ -197,12 +199,7 @@ export function lineLineIntersection(ax, ay, bx, by, cx, cy, dx, dy) {
   const t = ((ax - cx) * (cy - dy) - (ay - cy) * (cx - dx)) / denom;
   const u = -((ax - bx) * (ay - cy) - (ay - by) * (ax - cx)) / denom;
   if (t >= 0.01 && t <= 0.99 && u >= 0.01 && u <= 0.99) {
-    return {
-      x: ax + t * (bx - ax),
-      y: ay + t * (by - ay),
-      t,
-      u
-    };
+    return { x: ax + t * (bx - ax), y: ay + t * (by - ay), t, u };
   }
   return null;
 }
@@ -221,10 +218,7 @@ export function findNearestRoadNode(wx, wy, maxDist = 140) {
   for (const n of Game.nodes) {
     if (isWaterAt(n.x, n.y)) continue;
     const d = Math.hypot(wx - n.x, wy - n.y);
-    if (d < bestD) {
-      bestD = d;
-      best = n;
-    }
+    if (d < bestD) { bestD = d; best = n; }
   }
   return best;
 }
@@ -266,7 +260,6 @@ export function getLandValueAt(x, y) {
   const hw = getRiverHalfWidthAt(y);
   if (rDist >= hw + 10 && rDist < hw + 130) v += 14 * (1 - (rDist - hw - 10) / 120);
 
-  // Scenic elevation bonus
   const elev = getElevationAt(x, y);
   if (elev > 16) v += Math.min(12, (elev - 16) * 0.7);
 
@@ -274,9 +267,9 @@ export function getLandValueAt(x, y) {
     if (b.type === 'park') {
       const d = Math.hypot(x - b.x, y - b.y);
       if (d < 160) v += 24 * (1 - d / 160);
-    } else if (b.type === 'school') {
+    } else if (b.type === 'school' || b.type === 'hospital' || b.type === 'fire_station' || b.type === 'police_station') {
       const d = Math.hypot(x - b.x, y - b.y);
-      if (d < 240) v += 14 * (1 - d / 240);
+      if (d < 250) v += 16 * (1 - d / 250);
     }
   }
   for (const s of Game.segments) {
@@ -293,9 +286,12 @@ export function getLandValueAt(x, y) {
 
 export function serializeCity() {
   return JSON.stringify({
-    v: 6,
+    v: 7,
     nextId: Game.nextId,
     tick: Game.tick,
+    timeOfDay: Game.timeOfDay,
+    dayCount: Game.dayCount,
+    milestoneIdx: Game.milestoneIdx,
     money: Game.money,
     taxRate: Game.taxRate,
     nodes: Game.nodes,
@@ -314,11 +310,14 @@ export function serializeCity() {
 
 export function deserializeCity(raw) {
   const data = JSON.parse(raw);
-  if (!data || ![4, 5, 6].includes(data.v) || !Array.isArray(data.nodes)) {
+  if (!data || ![4, 5, 6, 7].includes(data.v) || !Array.isArray(data.nodes)) {
     throw new Error('Yanlış vektor yaddaş formatı');
   }
   Game.nextId = data.nextId || 100;
   Game.tick = data.tick || 0;
+  Game.timeOfDay = typeof data.timeOfDay === 'number' ? data.timeOfDay : 9.5;
+  Game.dayCount = data.dayCount || 1;
+  Game.milestoneIdx = data.milestoneIdx || 0;
   Game.money = typeof data.money === 'number' ? data.money : 50000;
   Game.taxRate = data.taxRate || 10;
 
@@ -340,6 +339,7 @@ export function deserializeCity(raw) {
   Game.hooks.rebuildTransitNetwork();
   Game.hooks.updateUtilities();
   Game.hooks.updateDemographics();
+  Game.hooks.renderToolGrid();
   Game.hooks.updateHUD();
 }
 
@@ -355,8 +355,8 @@ export function saveGame(silent = false) {
 export function loadGame() {
   try {
     const raw = localStorage.getItem(Game.saveKey) ||
-                localStorage.getItem('cityOnHorizon_v2_3_graph') ||
-                localStorage.getItem('cityOnHorizon_v2_2_vector');
+                localStorage.getItem('cityOnHorizon_v2_4_topo') ||
+                localStorage.getItem('cityOnHorizon_v2_3_graph');
     if (!raw) return false;
     deserializeCity(raw);
     return true;
@@ -370,10 +370,14 @@ export function resetGame() {
   Game.nextId = 1;
   Game.money = 50000;
   Game.tick = 0;
+  Game.timeOfDay = 9.5;
+  Game.dayCount = 1;
+  Game.milestoneIdx = 0;
   Game.taxRate = 10;
   Game.vehicles = [];
   Game.draftRoad = null;
   Game.draftUtil = null;
+  Game.hooks.updateRoadConfirmUI();
   const slider = document.getElementById('taxSlider');
   const taxVal = document.getElementById('taxVal');
   if (slider) slider.value = 10;
@@ -382,6 +386,7 @@ export function resetGame() {
   Game.hooks.rebuildTransitNetwork();
   Game.hooks.updateUtilities();
   Game.hooks.updateDemographics();
+  Game.hooks.renderToolGrid();
   Game.hooks.updateHUD();
   Game.hooks.showToast('Yeni şəhər başlatıldı');
 }

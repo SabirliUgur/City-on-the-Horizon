@@ -7,9 +7,11 @@ import { render } from './render/renderer.js';
 import { setupInput, updateKeyboardCamera, lockLandscapeOrientation } from './input/controls.js';
 import {
   setupUI, updateHUD, showToast, showQueryInfo,
-  activatePanMode, toggleUndergroundMode, setGameSpeed
+  activatePanMode, toggleUndergroundMode, setGameSpeed,
+  updateRoadConfirmUI, renderToolGrid
 } from './ui/hud.js';
 import { initUpdater, triggerSubtleHaptic } from './ui/updater.js';
+import { updateSpatialAudio, playSfx } from './audio/soundEngine.js';
 
 function registerHooks() {
   Game.hooks.updateHUD = updateHUD;
@@ -23,6 +25,9 @@ function registerHooks() {
   Game.hooks.activatePanMode = activatePanMode;
   Game.hooks.toggleUndergroundMode = toggleUndergroundMode;
   Game.hooks.setGameSpeed = setGameSpeed;
+  Game.hooks.updateRoadConfirmUI = updateRoadConfirmUI;
+  Game.hooks.renderToolGrid = renderToolGrid;
+  Game.hooks.playSfx = playSfx;
   Game.hooks.haptic = triggerSubtleHaptic;
 }
 
@@ -55,6 +60,7 @@ function loop(now) {
   Game.animTime += dt;
 
   updateKeyboardCamera(dt);
+  updateSpatialAudio(dt);
 
   if (Game.speed > 0) {
     const interval = Game.tickInterval / Game.speed;
@@ -71,7 +77,7 @@ function loop(now) {
 }
 
 async function init() {
-  setBootProgress(10, 'Giriş yüklənir... Qrafik mühərrik hazırlanır');
+  setBootProgress(12, 'Giriş yüklənir... Qrafik və səs mühərriki');
   await nextFrame();
 
   registerHooks();
@@ -82,11 +88,11 @@ async function init() {
   window.addEventListener('resize', resize);
   window.addEventListener('orientationchange', () => setTimeout(resize, 180));
 
-  setBootProgress(32, 'Giriş yüklənir... Relyef və çay yatağı qurulur');
+  setBootProgress(35, 'Giriş yüklənir... Relyef və çay yatağı qurulur');
   await nextFrame();
   initWorld();
 
-  setBootProgress(55, 'Giriş yüklənir... Şəhər yaddaşı və yol qrafı yoxlanılır');
+  setBootProgress(58, 'Giriş yüklənir... Yol qrafı və piyada keçidləri');
   await nextFrame();
   const loaded = loadGame();
 
@@ -94,13 +100,13 @@ async function init() {
   Game.camera.y = 20;
   Game.camera.zoom = 0.92;
 
-  setBootProgress(78, 'Giriş yüklənir... Kommunikasiya və ictimai nəqliyyat');
+  setBootProgress(80, 'Giriş yüklənir... İqtisadiyyat və mərhələlər');
   await nextFrame();
   rebuildTransitNetwork();
   updateUtilities();
   updateDemographics();
 
-  setBootProgress(94, 'Giriş yüklənir... İnterfeys və sensor idarəetmə');
+  setBootProgress(95, 'Giriş yüklənir... İnterfeys hazırlanır');
   await nextFrame();
   setupInput();
   setupUI();

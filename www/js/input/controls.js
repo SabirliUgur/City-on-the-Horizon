@@ -5,6 +5,7 @@ import {
   snapRoadPoint, validateRoadCurve, buildRoadSegment, tryUpgradeToRoundabout,
   paintZoneBrush, placeCivicBuilding, buildUtilityLine, bulldozeAt
 } from '../world/roads.js';
+import { unlockAudio } from '../audio/soundEngine.js';
 
 export function lockLandscapeOrientation() {
   try {
@@ -35,18 +36,15 @@ export function applyDeviceMode(mode, notify = false) {
   if (isPc) {
     guide.innerHTML = `
       <li><span>Xəritədə irəli / geri / sol / sağ</span><span class="kbd">W A S D / Oxlar</span></li>
-      <li><span>Sürətli hərəkət</span><span class="kbd">Shift + WASD</span></li>
       <li><span>Baxış bucağını döndər və əy</span><span class="kbd">Sağ Klik + Sürüşdür</span></li>
       <li><span>Klaviatura ilə döndər / əy</span><span class="kbd">Q / E · R / F</span></li>
-      <li><span>Yaxınlaşdır / Uzaqlaşdır</span><span class="kbd">Siçan Təkəri</span></li>
+      <li><span>Yolu təsdiqlə / Ləğv et</span><span class="kbd">Enter / Esc</span></li>
       <li><span>Yeraltı boru və kabel görünüşü</span><span class="kbd">U</span></li>
-      <li><span>Aləti və ya əyri yolu ləğv et</span><span class="kbd">Esc</span></li>
     `;
   } else {
     guide.innerHTML = `
       <li><span>Avtomatik üfüqi ekran və 180° dönüş</span><span class="kbd">Sensor Landscape</span></li>
-      <li><span>Xəritəni sürüşdür (Hərəkət rejimi)</span><span class="kbd">1 Barmaq Sürüşdür</span></li>
-      <li><span>Düz / Əyri / Sərbəst yol çək</span><span class="kbd">Alət + 1 Barmaq</span></li>
+      <li><span>Yol çək və nöqtələri tənzimlə</span><span class="kbd">Sürüşdür → ✅ Tik</span></li>
       <li><span>Yaxınlaşdır / Uzaqlaşdır</span><span class="kbd">2 Barmaq Pinch</span></li>
       <li><span>360° döndər və baxış bucağını əy</span><span class="kbd">2 Barmaq Çevir / Əy</span></li>
     `;
@@ -91,6 +89,61 @@ export function updateKeyboardCamera(dt) {
   }
 }
 
+export function confirmDraftRoad() {
+  const dr = Game.draftRoad;
+  const tool = Game.selectedTool;
+  if (!dr || !tool?.roadType) return;
+
+  let built = false;
+  if (Game.roadDrawMode === 'curved' && dr.points.length === 3) {
+    built = buildRoadSegment(dr.points[0], dr.points[1], dr.points[2], tool.roadType);
+  } else if (Game.roadDrawMode === 'freehand' && dr.points.length > 1) {
+    const pts = dr.points;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const ctrl = i + 2 < pts.length
+        ? { x: (pts[i].x + pts[i + 1].x) * 0.5, y: (pts[i].y + pts[i + 1].y) * 0.5 }
+        : null;
+      if (buildRoadSegment(pts[i], ctrl, pts[i + 1], tool.roadType)) built = true;
+    }
+  } else if (dr.points.length >= 1 && dr.hover) {
+    built = buildRoadSegment(dr.points[0], null, dr.hover, tool.roadType);
+  }
+
+  if (built) {
+    Game.hooks.playSfx('confirm');
+    Game.draftRoad = null;
+    Game.hooks.updateRoadConfirmUI();
+  }
+}
+
+export function cancelDraftRoad() {
+  Game.draftRoad = null;
+  Game.hooks.updateRoadConfirmUI();
+  Game.hooks.playSfx('click');
+}
+
+function updateDraftValidation() {
+  const dr = Game.draftRoad;
+  if (!dr || !Game.selectedTool?.roadType) return;
+  const pts = dr.points;
+  const hov = dr.hover || pts[pts.length - 1];
+
+  if (Game.roadDrawMode === 'freehand' && pts.length > 1) {
+    let totalLen = 0;
+    for (let i = 1; i < pts.length; i++) totalLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    const v = validateRoadCurve(pts[0], { x: (pts[0].x + pts[pts.length - 1].x) * 0.5, y: (pts[0].y + pts[pts.length - 1].y) * 0.5 }, pts[pts.length - 1], Game.selectedTool.roadType);
+    dr.validation = { ...v, length: totalLen };
+  } else {
+    const p0 = pts[0];
+    const p1 = (Game.roadDrawMode === 'curved' && pts.length === 3) ? pts[2] : hov;
+    const ctrl = (Game.roadDrawMode === 'curved' && pts.length >= 2)
+      ? pts[1]
+      : { x: (p0.x + p1.x) * 0.5, y: (p0.y + p1.y) * 0.5 };
+    dr.validation = validateRoadCurve(p0, ctrl, p1, Game.selectedTool.roadType);
+  }
+  Game.hooks.updateRoadConfirmUI();
+}
+
 export function setupInput() {
   const canvas = Game.canvas;
 
@@ -107,16 +160,16 @@ export function setupInput() {
   }, { passive: false });
 
   window.addEventListener('keydown', e => {
+    unlockAudio();
     if (document.activeElement && ['TEXTAREA', 'INPUT'].includes(document.activeElement.tagName)) return;
     Game.keysPressed.add(e.code);
 
-    if (e.code === 'Escape') {
-      if (Game.draftRoad) {
-        Game.draftRoad = null;
-        Game.hooks.showToast('Yol çəkilişi ləğv edildi');
-      } else {
-        Game.hooks.activatePanMode();
-      }
+    if (e.code === 'Enter' && Game.draftRoad?.readyToConfirm) {
+      e.preventDefault();
+      confirmDraftRoad();
+    } else if (e.code === 'Escape') {
+      if (Game.draftRoad) cancelDraftRoad();
+      else Game.hooks.activatePanMode();
     } else if (e.code === 'KeyU') {
       Game.hooks.toggleUndergroundMode();
     } else if (e.code === 'Digit1') {
@@ -139,19 +192,9 @@ export function setupInput() {
   }, { passive: false });
 }
 
-function updateDraftValidation() {
-  if (!Game.draftRoad || !Game.selectedTool?.roadType) return;
-  const pts = Game.draftRoad.points;
-  const hov = Game.draftRoad.hover || pts[pts.length - 1];
-  const p0 = pts[0];
-  const ctrl = (Game.roadDrawMode === 'curved' && pts.length === 2)
-    ? pts[1]
-    : { x: (p0.x + hov.x) * 0.5, y: (p0.y + hov.y) * 0.5 };
-  Game.draftRoad.validation = validateRoadCurve(p0, ctrl, hov, Game.selectedTool.roadType);
-}
-
 function onPointerDown(e) {
   e.preventDefault();
+  unlockAudio();
   if (Game.deviceMode === 'mobile') lockLandscapeOrientation();
 
   Game.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -160,7 +203,6 @@ function onPointerDown(e) {
   Game.lastWorldPointer = wp;
 
   if (Game.deviceMode === 'pc' && (e.button === 2 || (e.button === 0 && e.ctrlKey))) {
-    if (Game.draftRoad) { Game.draftRoad = null; return; }
     Game.isRotating = true;
     Game.rotateStartMouse = { x: e.clientX, y: e.clientY };
     Game.rotateStartAngle = Game.camera.angle;
@@ -187,40 +229,65 @@ function onPointerDown(e) {
       Game.hooks.showQueryInfo(wp.x, wp.y);
       Game.isPanning = true;
     } else if (tool.special === 'roundabout') {
-      tryUpgradeToRoundabout(wp.x, wp.y);
+      if (tryUpgradeToRoundabout(wp.x, wp.y)) Game.hooks.playSfx('build');
     } else if (tool.roadType) {
+      // If a road blueprint is awaiting confirmation, allow dragging its endpoints/control handles OR panning!
+      if (Game.draftRoad?.readyToConfirm) {
+        const dr = Game.draftRoad;
+        if (Math.hypot(wp.x - dr.points[0].x, wp.y - dr.points[0].y) < 26) {
+          dr.dragHandle = 'start';
+          return;
+        }
+        if (Game.roadDrawMode === 'curved' && dr.points.length === 3) {
+          if (Math.hypot(wp.x - dr.points[1].x, wp.y - dr.points[1].y) < 26) {
+            dr.dragHandle = 'ctrl';
+            return;
+          }
+          if (Math.hypot(wp.x - dr.points[2].x, wp.y - dr.points[2].y) < 26) {
+            dr.dragHandle = 'end';
+            return;
+          }
+        } else if (dr.hover && Math.hypot(wp.x - dr.hover.x, wp.y - dr.hover.y) < 26) {
+          dr.dragHandle = 'end';
+          return;
+        }
+        // Otherwise allow camera panning while reviewing blueprint
+        Game.isPanning = true;
+        return;
+      }
+
       const snapped = snapRoadPoint(wp.x, wp.y, Game.draftRoad?.points[0] || null);
       if (Game.roadDrawMode === 'curved') {
         if (!Game.draftRoad) {
-          Game.draftRoad = { points: [snapped], hover: snapped, validation: null };
+          Game.draftRoad = { points: [snapped], hover: snapped, readyToConfirm: false, dragHandle: null, validation: null };
           Game.hooks.showToast('〰️ 2-ci nöqtəyə (əyilmə zirvəsi) toxunun');
         } else if (Game.draftRoad.points.length === 1) {
           Game.draftRoad.points.push(snapped);
           Game.hooks.showToast('〰️ 3-cü nöqtəyə (son nöqtə) toxunun');
         } else {
-          buildRoadSegment(Game.draftRoad.points[0], Game.draftRoad.points[1], snapped, tool.roadType);
-          Game.draftRoad = null;
+          Game.draftRoad.points.push(snapped);
+          Game.draftRoad.hover = snapped;
+          Game.draftRoad.readyToConfirm = true;
         }
       } else {
-        Game.draftRoad = { points: [snapped], hover: snapped, validation: null };
+        Game.draftRoad = { points: [snapped], hover: snapped, readyToConfirm: false, dragHandle: 'drawing', validation: null };
       }
       updateDraftValidation();
     } else if (tool.zoneType) {
       Game.isBuilding = true;
-      paintZoneBrush(wp.x, wp.y, tool.zoneType);
+      if (paintZoneBrush(wp.x, wp.y, tool.zoneType)) Game.hooks.playSfx('build');
     } else if (tool.buildingType) {
-      placeCivicBuilding(wp.x, wp.y, tool.buildingType);
+      if (placeCivicBuilding(wp.x, wp.y, tool.buildingType)) Game.hooks.playSfx('build');
     } else if (tool.underground) {
       Game.draftUtil = { start: wp, end: wp };
     } else if (tool.id === 'bulldoze') {
       Game.isBuilding = true;
-      bulldozeAt(wp.x, wp.y);
+      if (bulldozeAt(wp.x, wp.y)) Game.hooks.playSfx('bulldoze');
     }
   } else if (Game.pointers.size === 2) {
-    Game.draftRoad = null;
-    Game.draftUtil = null;
     Game.isBuilding = false;
     Game.isPanning = false;
+    if (Game.draftRoad) Game.draftRoad.dragHandle = null;
 
     const pts = Array.from(Game.pointers.values());
     Game.pinchStartDist = Math.max(10, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
@@ -244,15 +311,29 @@ function onPointerMove(e) {
   Game.lastWorldPointer = wp;
 
   if (Game.draftRoad && Game.selectedTool?.roadType) {
-    const anchor = Game.draftRoad.points[Game.draftRoad.points.length - 1];
-    const snapped = snapRoadPoint(wp.x, wp.y, anchor);
-    Game.draftRoad.hover = snapped;
-    if (Game.roadDrawMode === 'freehand' && Game.pointers.has(e.pointerId)) {
-      if (Math.hypot(snapped.x - anchor.x, snapped.y - anchor.y) > 45) {
-        Game.draftRoad.points.push(snapped);
+    const dr = Game.draftRoad;
+    if (dr.dragHandle === 'start') {
+      dr.points[0] = snapRoadPoint(wp.x, wp.y);
+      updateDraftValidation();
+    } else if (dr.dragHandle === 'ctrl' && dr.points.length >= 2) {
+      dr.points[1] = snapRoadPoint(wp.x, wp.y);
+      updateDraftValidation();
+    } else if (dr.dragHandle === 'end') {
+      const snapped = snapRoadPoint(wp.x, wp.y, dr.points[0]);
+      dr.hover = snapped;
+      if (Game.roadDrawMode === 'curved' && dr.points.length === 3) dr.points[2] = snapped;
+      updateDraftValidation();
+    } else if (!dr.readyToConfirm) {
+      const anchor = dr.points[dr.points.length - 1];
+      const snapped = snapRoadPoint(wp.x, wp.y, anchor);
+      dr.hover = snapped;
+      if (Game.roadDrawMode === 'freehand' && Game.pointers.has(e.pointerId)) {
+        if (Math.hypot(snapped.x - anchor.x, snapped.y - anchor.y) > 45) {
+          dr.points.push(snapped);
+        }
       }
+      updateDraftValidation();
     }
-    updateDraftValidation();
   }
 
   if (!Game.pointers.has(e.pointerId)) return;
@@ -306,24 +387,34 @@ function onPointerUp(e) {
     const tool = Game.selectedTool;
 
     if (Game.draftRoad && tool?.roadType) {
-      if (Game.roadDrawMode === 'straight') {
-        const endPt = snapRoadPoint(wp.x, wp.y, Game.draftRoad.points[0]);
-        buildRoadSegment(Game.draftRoad.points[0], null, endPt, tool.roadType);
-        Game.draftRoad = null;
-      } else if (Game.roadDrawMode === 'freehand') {
-        const pts = Game.draftRoad.points;
-        for (let i = 0; i < pts.length - 1; i++) {
-          const ctrl = i + 2 < pts.length
-            ? { x: (pts[i].x + pts[i + 1].x) * 0.5, y: (pts[i].y + pts[i + 1].y) * 0.5 }
-            : null;
-          buildRoadSegment(pts[i], ctrl, pts[i + 1], tool.roadType);
+      const dr = Game.draftRoad;
+      if (dr.dragHandle === 'drawing') {
+        if (Game.roadDrawMode === 'straight') {
+          const endPt = snapRoadPoint(wp.x, wp.y, dr.points[0]);
+          dr.hover = endPt;
+          if (Math.hypot(endPt.x - dr.points[0].x, endPt.y - dr.points[0].y) >= 22) {
+            dr.readyToConfirm = true;
+          } else {
+            Game.draftRoad = null;
+          }
+        } else if (Game.roadDrawMode === 'freehand') {
+          if (dr.points.length >= 2) {
+            dr.readyToConfirm = true;
+          } else {
+            Game.draftRoad = null;
+          }
         }
-        Game.draftRoad = null;
+      }
+      if (Game.draftRoad) {
+        Game.draftRoad.dragHandle = null;
+        updateDraftValidation();
       }
     }
 
     if (Game.draftUtil && tool?.underground) {
-      buildUtilityLine(Game.draftUtil.start, wp, tool.underground);
+      if (buildUtilityLine(Game.draftUtil.start, wp, tool.underground)) {
+        Game.hooks.playSfx('build');
+      }
       Game.draftUtil = null;
     }
 

@@ -1,4 +1,4 @@
-import { WORLD_SIZE, ROAD_SPECS, ROUNDABOUT_RADIUS } from '../core/config.js';
+import { WORLD_SIZE, MILESTONES, ROAD_SPECS, ROUNDABOUT_RADIUS } from '../core/config.js';
 import {
   Game, clamp, rndi, getNodeById, getConnectedSegments,
   findNearestRoadNode, getPollutionAt, saveGame
@@ -11,13 +11,35 @@ export function simulate() {
   if (Game.speed === 0) return;
   Game.tick++;
 
+  // Advance 24-hour clock (~0.25h per tick -> 1 full day = 96 ticks)
+  Game.timeOfDay += 0.25;
+  if (Game.timeOfDay >= 24) {
+    Game.timeOfDay -= 24;
+    Game.dayCount++;
+  }
+
   updateUtilities();
   updateZones();
   updateDemographics();
+  checkMilestones();
   updateEconomy();
   updateTrafficDecayAndSpawns();
 
   if (Game.tick % 30 === 0) saveGame(true);
+}
+
+function checkMilestones() {
+  for (let i = MILESTONES.length - 1; i > Game.milestoneIdx; i--) {
+    if (Game.population >= MILESTONES[i].pop) {
+      Game.milestoneIdx = i;
+      const ms = MILESTONES[i];
+      Game.money += ms.reward;
+      Game.hooks.playSfx('milestone');
+      Game.hooks.renderToolGrid();
+      Game.hooks.showToast(`🏆 Yeni Mərhələ: ${ms.name}! (+$${ms.reward.toLocaleString()})`);
+      break;
+    }
+  }
 }
 
 export function updateZones() {
@@ -34,7 +56,6 @@ export function updateZones() {
       }
     } else {
       l.shortageTicks = (l.shortageTicks || 0) + 1;
-      // 14-tick grace period before downgrading so temporary capacity spikes don't destroy buildings
       if (l.shortageTicks >= 14 && l.level > 0 && Math.random() < 0.08) {
         l.level--;
         l.shortageTicks = 6;
@@ -44,7 +65,7 @@ export function updateZones() {
 }
 
 export function updateDemographics() {
-  let pop = 0, jobsC = 0, jobsI = 0, schools = 0;
+  let pop = 0, jobsC = 0, jobsI = 0, schools = 0, civicBonus = 0;
   const popPerLevel = [0, 10, 28, 65];
   const jobsCPerLevel = [0, 5, 14, 32];
   const jobsIPerLevel = [0, 8, 22, 50];
@@ -58,6 +79,8 @@ export function updateDemographics() {
 
   for (const b of Game.buildings) {
     if (b.type === 'school') schools++;
+    else if (b.type === 'hospital' || b.type === 'fire_station' || b.type === 'police_station') civicBonus += 6;
+    else if (b.type === 'park') civicBonus += 2;
   }
 
   Game.population = pop;
@@ -75,7 +98,7 @@ export function updateDemographics() {
   let happy = 55;
   happy -= Game.unemployment * 0.25;
   happy -= Game.taxRate > 12 ? (Game.taxRate - 12) * 3 : 0;
-  happy += Game.education * 0.1;
+  happy += Game.education * 0.1 + Math.min(22, civicBonus);
 
   let totalPoll = 0, pollCount = 0;
   for (const l of Game.lots) {
@@ -101,10 +124,13 @@ export function updateEconomy() {
   for (const b of Game.buildings) {
     if (b.type === 'power_wind') maintenance += 18;
     else if (b.type === 'power_coal') maintenance += 42;
+    else if (b.type === 'solar_plant') maintenance += 35;
     else if (b.type === 'water_pump') maintenance += 15;
     else if (b.type === 'sewage_plant') maintenance += 18;
     else if (b.type === 'bus_stop') maintenance += 8;
     else if (b.type === 'school') maintenance += 30;
+    else if (b.type === 'hospital') maintenance += 45;
+    else if (b.type === 'fire_station' || b.type === 'police_station') maintenance += 35;
     else if (b.type === 'park') maintenance += 5;
   }
 
@@ -147,20 +173,11 @@ function spawnCommuterVehicle(validSegs) {
         const dir = seg.startId === firstStep.fromNodeId ? 1 : -1;
         const pt = dir === 1 ? seg.samples[0] : seg.samples[seg.samples.length - 1];
         return {
-          kind: 'car',
-          lane: rndi(0, 1),
-          segId: seg.id,
-          dist: dir === 1 ? 0 : seg.length,
-          dir,
-          path,
-          pathIdx: 0,
-          x: pt.x,
-          y: pt.y,
-          elev: pt.elev || 0,
+          kind: 'car', lane: rndi(0, 1), segId: seg.id,
+          dist: dir === 1 ? 0 : seg.length, dir, path, pathIdx: 0,
+          x: pt.x, y: pt.y, elev: pt.elev || 0,
           angle: dir === 1 ? pt.angle : pt.angle + Math.PI,
-          orbitNodeId: null,
-          orbitAngle: 0,
-          orbitTimer: 0,
+          orbitNodeId: null, orbitAngle: 0, orbitTimer: 0,
           color: ['#ef4444', '#38bdf8', '#facc15', '#c084fc', '#4ade80', '#f97316'][rndi(0, 5)],
           speed: 50 + Math.random() * 24
         };
@@ -171,20 +188,10 @@ function spawnCommuterVehicle(validSegs) {
   const entrySeg = validSegs.find(s => s.type === 'highway') || validSegs[rndi(0, validSegs.length - 1)];
   const pt = entrySeg.samples[0];
   return {
-    kind: 'car',
-    lane: rndi(0, 1),
-    segId: entrySeg.id,
-    dist: 0,
-    dir: 1,
-    path: null,
-    pathIdx: 0,
-    x: pt.x,
-    y: pt.y,
-    elev: pt.elev || 0,
-    angle: pt.angle,
-    orbitNodeId: null,
-    orbitAngle: 0,
-    orbitTimer: 0,
+    kind: 'car', lane: rndi(0, 1), segId: entrySeg.id,
+    dist: 0, dir: 1, path: null, pathIdx: 0,
+    x: pt.x, y: pt.y, elev: pt.elev || 0, angle: pt.angle,
+    orbitNodeId: null, orbitAngle: 0, orbitTimer: 0,
     color: ['#ef4444', '#38bdf8', '#facc15', '#c084fc', '#4ade80'][rndi(0, 4)],
     speed: 48 + Math.random() * 22
   };
@@ -206,22 +213,12 @@ function spawnTransitBus() {
   const dir = seg.startId === firstStep.fromNodeId ? 1 : -1;
   const pt = dir === 1 ? seg.samples[0] : seg.samples[seg.samples.length - 1];
   return {
-    kind: 'bus',
-    lane: 0,
-    segId: seg.id,
-    dist: dir === 1 ? 0 : seg.length,
-    dir,
-    path,
-    pathIdx: 0,
-    x: pt.x,
-    y: pt.y,
-    elev: pt.elev || 0,
+    kind: 'bus', lane: 0, segId: seg.id,
+    dist: dir === 1 ? 0 : seg.length, dir, path, pathIdx: 0,
+    x: pt.x, y: pt.y, elev: pt.elev || 0,
     angle: dir === 1 ? pt.angle : pt.angle + Math.PI,
-    orbitNodeId: null,
-    orbitAngle: 0,
-    orbitTimer: 0,
-    color: '#38bdf8',
-    speed: 44
+    orbitNodeId: null, orbitAngle: 0, orbitTimer: 0,
+    color: '#38bdf8', speed: 44
   };
 }
 
@@ -252,7 +249,6 @@ export function updateTrafficDecayAndSpawns() {
 
 export function updateVehiclesSmooth(dt) {
   if (Game.speed === 0) return;
-
   const trafficFactor = 1 - Math.min(0.5, Game.busStops.length * 0.05);
 
   for (let vi = Game.vehicles.length - 1; vi >= 0; vi--) {
@@ -337,11 +333,8 @@ export function updateVehiclesSmooth(dt) {
           const nextSeg = Game.segments.find(s => s.id === step.segId);
           if (nextSeg) {
             const nSpec = ROAD_SPECS[nextSeg.type] || ROAD_SPECS.road_local;
-            if (v.kind === 'bus') {
-              nextSeg.traffic = Math.max(0, nextSeg.traffic - 0.04);
-            } else {
-              nextSeg.traffic = Math.min(1, nextSeg.traffic + nSpec.cap * trafficFactor);
-            }
+            if (v.kind === 'bus') nextSeg.traffic = Math.max(0, nextSeg.traffic - 0.04);
+            else nextSeg.traffic = Math.min(1, nextSeg.traffic + nSpec.cap * trafficFactor);
             v.segId = nextSeg.id;
             v.dir = nextSeg.startId === step.fromNodeId ? 1 : -1;
             v.dist = v.dir === 1 ? 0 : nextSeg.length;

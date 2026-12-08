@@ -29,6 +29,7 @@ export function updateUtilities() {
     b.sewaged = false;
     if (b.type === 'power_wind') { powerCap += 25; powerSources.push(b); }
     else if (b.type === 'power_coal') { powerCap += 80; powerSources.push(b); }
+    else if (b.type === 'solar_plant') { powerCap += 110; powerSources.push(b); }
     else if (b.type === 'water_pump') { waterCap += 120; waterSources.push(b); }
     else if (b.type === 'sewage_plant') { sewageCap += 120; sewageSources.push(b); }
   }
@@ -40,7 +41,6 @@ export function updateUtilities() {
   }
   for (const e of Game.utilEdges) e.active = false;
 
-  // Build adjacency for utilNodes
   const nodeMap = new Map(Game.utilNodes.map(n => [n.id, n]));
   const propagateNetwork = (sources, kind, maxDist) => {
     const activeNodes = new Set();
@@ -96,14 +96,12 @@ export function updateUtilities() {
     };
   };
 
-  // Power also jumps between adjacent zoned lots (up to 70m) so a neighborhood block shares power naturally
   const hasPowerReach = propagateNetwork(powerSources, 'cable', 130);
   const hasWaterReach = propagateNetwork(waterSources, 'pipe', PIPE_COVERAGE_RADIUS);
   const hasSewageReach = propagateNetwork(sewageSources, 'pipe', PIPE_COVERAGE_RADIUS);
 
   let powerUsed = 0, waterUsed = 0, sewageUsed = 0;
 
-  // First pass: direct reach
   const poweredLots = [];
   for (const l of Game.lots) {
     if (!l.zone) continue;
@@ -114,7 +112,6 @@ export function updateUtilities() {
       poweredLots.push(l);
     }
   }
-  // Second pass: chain power across adjacent lots
   let idx = 0;
   while (idx < poweredLots.length) {
     const cur = poweredLots[idx++];
@@ -144,8 +141,9 @@ export function updateUtilities() {
     }
   }
 
+  const civicTypes = ['school', 'hospital', 'fire_station', 'police_station'];
   for (const b of Game.buildings) {
-    if (b.type === 'school') {
+    if (civicTypes.includes(b.type)) {
       if (hasPowerReach(b.x, b.y) && powerUsed + 4 <= powerCap) { powerUsed += 4; b.powered = true; }
       if (hasWaterReach(b.x, b.y) && waterUsed + 5 <= waterCap) { waterUsed += 5; b.watered = true; }
       if (hasSewageReach(b.x, b.y) && sewageUsed + 5 <= sewageCap) { sewageUsed += 5; b.sewaged = true; }

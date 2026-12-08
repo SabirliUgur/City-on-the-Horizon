@@ -105,32 +105,23 @@ html, body {
   padding: calc(env(safe-area-inset-top, 0px) + 5px) max(22px, env(safe-area-inset-right, 22px)) 5px max(42px, env(safe-area-inset-left, 42px));
   display: flex;
   flex-wrap: nowrap;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
+  justify-content: space-between;
   z-index: 20;
   font-size: 11px;
 }
-#topBar .titleWrap {
+.leftTopGroup, .rightTopGroup {
   display: flex;
   align-items: center;
   gap: 5px;
   flex-shrink: 0;
 }
-#topBar .title {
-  font-weight: 800;
-  font-size: 12.5px;
-  letter-spacing: 0.2px;
-  background: linear-gradient(90deg, #7dd3fc, #c084fc);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  white-space: nowrap;
-}
 .modeBadge {
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 800;
-  padding: 2px 6px;
-  border-radius: 6px;
+  padding: 4px 7px;
+  border-radius: 7px;
   background: rgba(125, 211, 252, 0.16);
   border: 1px solid rgba(125, 211, 252, 0.35);
   color: #7dd3fc;
@@ -144,10 +135,9 @@ html, body {
   flex-wrap: nowrap;
   gap: 4px;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: center;
   overflow-x: auto;
   scrollbar-width: none;
-  padding-right: 2px;
 }
 .statsWrap::-webkit-scrollbar { display: none; }
 .stat {
@@ -155,7 +145,7 @@ html, body {
   display: flex;
   align-items: center;
   gap: 3px;
-  padding: 3.5px 6px;
+  padding: 3.5px 6.5px;
   border-radius: 7px;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.07);
@@ -187,7 +177,7 @@ html, body {
 /* RIGHT HUD */
 #rightHud {
   position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + 46px);
+  top: calc(env(safe-area-inset-top, 0px) + 44px);
   right: max(22px, env(safe-area-inset-right, 22px));
   display: flex;
   flex-direction: column;
@@ -195,10 +185,39 @@ html, body {
   z-index: 15;
   align-items: flex-end;
 }
+#milestonePill {
+  padding: 6px 9px;
+  border-radius: 10px;
+  min-width: 126px;
+}
+.msTop {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #fde68a;
+  margin-bottom: 4px;
+}
+#msNextPop { color: #94a3b8; font-variant-numeric: tabular-nums; }
+.msTrack {
+  width: 100%;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.msFill {
+  height: 100%;
+  background: linear-gradient(90deg, #f59e0b, #fde047);
+  border-radius: 4px;
+  transition: width 0.4s ease;
+}
+
 #rciPanel {
   padding: 6px 9px;
   border-radius: 11px;
-  min-width: 98px;
+  min-width: 104px;
 }
 #rciPanel .rci-title {
   font-size: 8.5px;
@@ -258,7 +277,7 @@ html, body {
 /* TOP-LEFT CONTROLS */
 #leftControls {
   position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + 46px);
+  top: calc(env(safe-area-inset-top, 0px) + 44px);
   left: max(42px, env(safe-area-inset-left, 42px));
   display: flex;
   flex-direction: column;
@@ -314,6 +333,54 @@ html, body {
 }
 #overlayIndicator.show { display: inline-flex; align-items: center; gap: 6px; }
 
+/* ROAD CONFIRM / CANCEL ACTION BAR */
+#roadConfirmBar {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 152px);
+  padding: 6px 10px;
+  border-radius: 14px;
+  display: none;
+  gap: 8px;
+  align-items: center;
+  z-index: 25;
+  border-color: rgba(56, 189, 248, 0.45);
+}
+#roadConfirmBar.show { display: flex; animation: slideUp 0.18s ease; }
+#roadConfirmInfo {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #e2e8f0;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+.rcBtn {
+  padding: 7px 13px;
+  border-radius: 9px;
+  border: none;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rcBtn.confirm {
+  background: linear-gradient(135deg, #16a34a, #22c55e);
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(34, 197, 94, 0.35);
+}
+.rcBtn.confirm:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+.rcBtn.cancel {
+  background: rgba(239, 68, 68, 0.24);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+.rcBtn:active { transform: scale(0.95); }
+
 /* ROAD DRAW MODE BAR */
 #roadModeBar {
   position: absolute;
@@ -352,7 +419,7 @@ html, body {
 
 #pcHintBar {
   position: absolute;
-  left: 10px;
+  left: 42px;
   bottom: 118px;
   padding: 4px 9px;
   border-radius: 8px;
@@ -371,7 +438,7 @@ html, body {
   bottom: 0;
   left: 0;
   right: 0;
-  padding: 6px max(8px, env(safe-area-inset-right, 8px)) calc(env(safe-area-inset-bottom, 0px) + 6px) max(8px, env(safe-area-inset-left, 8px));
+  padding: 6px max(22px, env(safe-area-inset-right, 22px)) calc(env(safe-area-inset-bottom, 0px) + 6px) max(42px, env(safe-area-inset-left, 42px));
   z-index: 20;
   border-top-left-radius: 14px;
   border-top-right-radius: 14px;
@@ -413,6 +480,7 @@ html, body {
 }
 #toolGrid::-webkit-scrollbar { display: none; }
 .tool {
+  position: relative;
   flex: 0 0 72px;
   height: 60px;
   border-radius: 11px;
@@ -433,6 +501,7 @@ html, body {
 }
 .tool .ico { font-size: 19px; line-height: 1.05; }
 .tool .cost { font-size: 9px; color: #94a3b8; font-weight: 700; }
+.tool.locked { opacity: 0.48; }
 .tool.active {
   background: rgba(125, 211, 252, 0.22);
   border-color: #7dd3fc;
@@ -445,13 +514,13 @@ html, body {
 /* LANDSCAPE COMPACT ADAPTATION */
 @media (orientation: landscape) and (max-height: 540px) {
   #topBar { padding-top: 4px; padding-bottom: 4px; }
-  #topBar .title { font-size: 12px; }
   #rightHud, #leftControls { top: 38px; }
   #bottomBar { padding-top: 5px; padding-bottom: 5px; }
   .catTab { padding: 5px 10px; font-size: 11px; }
   .tool { flex: 0 0 68px; height: 52px; }
   .tool .ico { font-size: 17px; }
-  #roadModeBar { bottom: 98px; }
+  #roadModeBar { bottom: 96px; }
+  #roadConfirmBar { bottom: 132px; }
   #infoSheet, #taxPanel { bottom: 102px; }
 }
 
@@ -539,7 +608,7 @@ html, body {
   border: 1px solid rgba(255, 255, 255, 0.13);
   box-shadow: 0 20px 50px rgba(0,0,0,0.65);
 }
-.modalBox h2 { font-size: 15px; margin-bottom: 8px; color: #7dd3fc; }
+.modalBox h2 { font-size: 15px; color: #7dd3fc; }
 .modalBox p { font-size: 12px; line-height: 1.45; margin-bottom: 10px; opacity: 0.85; }
 .modalBox textarea {
   width: 100%;
@@ -603,13 +672,16 @@ html, body {
   padding: 4px;
   border-radius: 10px;
 }
+.segmented.three {
+  grid-template-columns: 1fr 1fr 1fr;
+}
 .segBtn {
-  padding: 8px;
+  padding: 8px 6px;
   border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
   color: #94a3b8;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
   cursor: pointer;
   transition: all 0.15s;
@@ -648,7 +720,7 @@ html, body {
 
 #toast {
   position: absolute;
-  top: 52px;
+  top: 46px;
   left: 50%;
   transform: translateX(-50%);
   padding: 7px 14px;

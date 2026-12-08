@@ -1,10 +1,11 @@
-import { ROAD_SPECS, BUILDING_SPECS, TOOLS } from '../core/config.js';
+import { APP_VERSION, MILESTONES, ROAD_SPECS, BUILDING_SPECS, TOOLS } from '../core/config.js';
 import {
   Game, fmtMoney, distPointToSegment, isWaterAt, getElevationAt, getRiverFlowSpeedAt,
   getPollutionAt, getLandValueAt, serializeCity, deserializeCity, resetGame
 } from '../core/state.js';
 import { updateCameraHUD, resetCameraOrientation } from '../render/camera.js';
-import { applyDeviceMode } from '../input/controls.js';
+import { applyDeviceMode, confirmDraftRoad, cancelDraftRoad } from '../input/controls.js';
+import { setSoundEnabled } from '../audio/soundEngine.js';
 
 export function showToast(msg) {
   const t = document.getElementById('toast');
@@ -26,6 +27,7 @@ export function activatePanMode() {
   Game.selectedTool = null;
   Game.draftRoad = null;
   Game.draftUtil = null;
+  updateRoadConfirmUI();
   document.querySelectorAll('.tool').forEach(t => t.classList.remove('active'));
   document.getElementById('panModeBtn').classList.add('active');
   document.getElementById('roadModeBar').classList.remove('show');
@@ -36,6 +38,25 @@ export function toggleUndergroundMode(forceState = null) {
   document.getElementById('ugToggleBtn').classList.toggle('active', Game.undergroundMode);
   if (Game.undergroundMode) {
     showToast('🕳️ Yeraltı görünüş: Boru (mavi) və Kabel (sarı)');
+  }
+}
+
+export function updateRoadConfirmUI() {
+  const bar = document.getElementById('roadConfirmBar');
+  const info = document.getElementById('roadConfirmInfo');
+  const okBtn = document.getElementById('roadConfirmBtn');
+  if (!bar) return;
+
+  if (Game.draftRoad && Game.draftRoad.readyToConfirm && Game.selectedTool?.roadType) {
+    const val = Game.draftRoad.validation || { ok: false, cost: 0, length: 0, reason: '' };
+    info.textContent = val.ok
+      ? `${val.isBridge ? '🌉 ' : '🛣️ '}${Math.round(val.length)}m · $${val.cost}`
+      : `⚠️ ${val.reason}`;
+    info.style.color = val.ok ? '#7dd3fc' : '#fca5a5';
+    okBtn.disabled = !val.ok;
+    bar.classList.add('show');
+  } else {
+    bar.classList.remove('show');
   }
 }
 
@@ -58,6 +79,26 @@ export function updateOverlayIndicator() {
 export function updateHUD() {
   document.getElementById('sPop').textContent = Game.population.toLocaleString('az');
   document.getElementById('sMoney').textContent = fmtMoney(Game.money);
+
+  // Update 24h clock & day indicator
+  const hh = String(Math.floor(Game.timeOfDay)).padStart(2, '0');
+  const mm = String(Math.floor((Game.timeOfDay % 1) * 60)).padStart(2, '0');
+  document.getElementById('sClock').textContent = `G${Game.dayCount} ${hh}:${mm}`;
+  const isNight = Game.timeOfDay >= 20 || Game.timeOfDay < 6;
+  document.getElementById('clockIcon').textContent = isNight ? '🌙' : '☀️';
+
+  // Update Milestone progress pill
+  const curMs = MILESTONES[Game.milestoneIdx] || MILESTONES[0];
+  const nextMs = MILESTONES[Game.milestoneIdx + 1];
+  document.getElementById('msRankName').textContent = curMs.name;
+  if (nextMs) {
+    const pct = Math.min(100, Math.max(0, ((Game.population - curMs.pop) / (nextMs.pop - curMs.pop)) * 100));
+    document.getElementById('msNextPop').textContent = `${Game.population}/${nextMs.pop}`;
+    document.getElementById('msFill').style.width = pct + '%';
+  } else {
+    document.getElementById('msNextPop').textContent = 'MAX';
+    document.getElementById('msFill').style.width = '100%';
+  }
 
   const net = Game.income - Game.expense;
   const incEl = document.getElementById('sIncome');
@@ -139,7 +180,7 @@ export function showQueryInfo(wx, wy) {
     rows.push(['Trafik sıxlığı', `${Math.round(hitSeg.traffic * 100)}%`]);
   }
 
-  rows.push(['Relyef yüksəkliyi', `+${elev} m (Dəniz səviyyəsindən)`]);
+  rows.push(['Relyef yüksəkliyi', `+${elev} m`]);
   rows.push(['Çirklənmə / Torpaq dəyəri', `${Math.round(getPollutionAt(wx, wy))} / ${Math.round(getLandValueAt(wx, wy))}`]);
 
   let html = `<div class="panelHeader"><h3>${title}</h3><button class="closeMini" id="closeInfoSheetBtn">✕</button></div>`;
@@ -159,14 +200,24 @@ export function renderToolGrid() {
   const tools = TOOLS[Game.selectedCategory] || [];
 
   for (const tool of tools) {
+    const isLocked = tool.unlockPop && Game.population < tool.unlockPop && Game.milestoneIdx === 0;
     const el = document.createElement('div');
-    el.className = 'tool' + (Game.selectedTool && Game.selectedTool.id === tool.id ? ' active' : '');
-    const costLabel = tool.cost > 0 ? `$${tool.cost}` : 'Pulsuz';
+    el.className = 'tool'
+      + (Game.selectedTool && Game.selectedTool.id === tool.id ? ' active' : '')
+      + (isLocked ? ' locked' : '');
+    const costLabel = isLocked ? `🔒 ${tool.unlockPop} əhali` : (tool.cost > 0 ? `$${tool.cost}` : 'Pulsuz');
     el.innerHTML = `<div class="ico">${tool.icon}</div><div>${tool.name}</div><div class="cost">${costLabel}</div>`;
     el.title = tool.desc || '';
 
     el.addEventListener('click', () => {
       Game.hooks.haptic(8);
+      Game.hooks.playSfx('click');
+
+      if (isLocked) {
+        showToast(`🔒 Bu tikili ${tool.unlockPop} əhaliyə çatanda açılacaq`);
+        return;
+      }
+
       if (tool.action) {
         handleImmediateAction(tool);
         return;
@@ -183,6 +234,7 @@ export function renderToolGrid() {
       Game.selectedTool = tool;
       Game.draftRoad = null;
       Game.draftUtil = null;
+      updateRoadConfirmUI();
       document.getElementById('taxPanel').classList.remove('show');
 
       document.getElementById('roadModeBar').classList.toggle('show', Boolean(tool.roadType));
@@ -256,8 +308,12 @@ export function hideModal() {
 }
 
 export function setupUI() {
+  const verEl = document.getElementById('settingsVersionText');
+  if (verEl) verEl.textContent = `v${APP_VERSION}`;
+
   document.querySelectorAll('.catTab').forEach(tab => {
     tab.addEventListener('click', () => {
+      Game.hooks.playSfx('click');
       document.querySelectorAll('.catTab').forEach(t => t.classList.remove('active'));
       tab.classList.add('active');
       Game.selectedCategory = tab.dataset.cat;
@@ -267,10 +323,12 @@ export function setupUI() {
 
   document.querySelectorAll('.rmBtn[data-rmode]').forEach(btn => {
     btn.addEventListener('click', () => {
+      Game.hooks.playSfx('click');
       document.querySelectorAll('.rmBtn[data-rmode]').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       Game.roadDrawMode = btn.dataset.rmode;
       Game.draftRoad = null;
+      updateRoadConfirmUI();
       const labels = { straight: '📏 Düz yol rejimi', curved: '〰️ 3 nöqtəli əyri Bezier rejimi', freehand: '✍️ Barmaqla sərbəst cığır rejimi' };
       showToast(labels[Game.roadDrawMode]);
     });
@@ -282,12 +340,40 @@ export function setupUI() {
     showToast(Game.snapEnabled ? '🧲 Yol və düyün maqniti aktivdir' : 'Yol maqniti söndürüldü');
   });
 
+  document.getElementById('roadConfirmBtn').addEventListener('click', confirmDraftRoad);
+  document.getElementById('roadCancelBtn').addEventListener('click', cancelDraftRoad);
+
   document.querySelectorAll('#timeControls .tbtn').forEach(btn => {
-    btn.addEventListener('click', () => setGameSpeed(parseInt(btn.dataset.speed, 10)));
+    btn.addEventListener('click', () => {
+      Game.hooks.playSfx('click');
+      setGameSpeed(parseInt(btn.dataset.speed, 10));
+    });
   });
 
   document.getElementById('panModeBtn').addEventListener('click', activatePanMode);
   document.getElementById('ugToggleBtn').addEventListener('click', () => toggleUndergroundMode());
+
+  // Sound toggle
+  const soundBtn = document.getElementById('soundToggleBtn');
+  const savedSound = localStorage.getItem('cityOnHorizon_sound');
+  if (savedSound === '0') {
+    setSoundEnabled(false);
+    soundBtn.textContent = '🔇';
+  }
+  soundBtn.addEventListener('click', () => {
+    setSoundEnabled(!Game.soundEnabled);
+    soundBtn.textContent = Game.soundEnabled ? '🔊' : '🔇';
+    showToast(Game.soundEnabled ? '🔊 Səs effektləri açıldı' : '🔇 Səs bağlandı');
+  });
+
+  // Day/Night lighting mode selector
+  document.querySelectorAll('.segBtn[data-light]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.segBtn[data-light]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      Game.lightingMode = btn.dataset.light;
+    });
+  });
 
   const openSettings = () => document.getElementById('settingsModal').classList.add('show');
   const closeSettings = () => document.getElementById('settingsModal').classList.remove('show');

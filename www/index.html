@@ -15,7 +15,7 @@
   <div class="loaderCard">
     <div class="loaderLogo">🌆</div>
     <h1 class="loaderTitle">City on the Horizon</h1>
-    <div class="loaderSub">2.5D Relyef, Vektor Yol və Şəhər Simulyasiyası</div>
+    <div class="loaderSub">2.5D Şəhər Qurma və Simulyasiya Mühərriki</div>
     <div class="loaderBarWrap">
       <div class="loaderBarFill" id="loaderBarFill"></div>
     </div>
@@ -28,26 +28,34 @@
 
 <canvas id="gameCanvas"></canvas>
 
-<!-- TOP BAR -->
+<!-- TOP BAR (Clean, no title/version clutter) -->
 <div id="topBar" class="glass">
-  <div class="titleWrap">
-    <div class="title">🌆 City on the Horizon <span id="appVersionBadge" style="font-size:10px;opacity:0.75;font-weight:500;">v0.2.05.0</span></div>
+  <div class="leftTopGroup">
     <span class="modeBadge" id="hudModeBadge" title="Cihaz modunu dəyiş">💻 PC</span>
+    <div class="stat" title="Şəhər saatı və gün"><span class="icon" id="clockIcon">☀️</span><span class="val" id="sClock">G1 09:30</span></div>
   </div>
   <div class="statsWrap">
     <div class="stat" title="Əhali"><span class="icon">👥</span><span class="val" id="sPop">0</span></div>
     <div class="stat" title="Büdcə"><span class="icon">💰</span><span class="val" id="sMoney">$50K</span></div>
     <div class="stat" title="Gündəlik gəlir/xərc"><span class="icon">📊</span><span class="val" id="sIncome">+$0/g</span></div>
     <div class="stat" title="Məmnuniyyət"><span class="icon">😊</span><span class="val" id="sHappy">55%</span></div>
-    <div class="stat" title="Elektrik İstehsalı / Tələbatı (MW)"><span class="icon">⚡</span><span class="val" id="sPower">0/0</span></div>
-    <div class="stat" title="Su Təchizatı / Tələbatı (m³)"><span class="icon">💧</span><span class="val" id="sWater">0/0</span></div>
-    <div class="stat" title="Kanalizasiya Tutumu / Tələbatı (m³)"><span class="icon">🚽</span><span class="val" id="sSewage">0/0</span></div>
+    <div class="stat" title="Elektrik (MW)"><span class="icon">⚡</span><span class="val" id="sPower">0/0</span></div>
+    <div class="stat" title="Su (m³)"><span class="icon">💧</span><span class="val" id="sWater">0/0</span></div>
+    <div class="stat" title="Kanalizasiya (m³)"><span class="icon">🚽</span><span class="val" id="sSewage">0/0</span></div>
   </div>
-  <button class="hudSettingsBtn" id="openSettingsBtn" title="Parametrlər və Cihaz Modu">⚙️</button>
+  <div class="rightTopGroup">
+    <button class="hudSettingsBtn" id="soundToggleBtn" title="Səsi aç/bağla">🔊</button>
+    <button class="hudSettingsBtn" id="openSettingsBtn" title="Parametrlər və Versiya">⚙️</button>
+  </div>
 </div>
 
 <!-- RIGHT HUD -->
 <div id="rightHud">
+  <div id="milestonePill" class="glass" title="Şəhər inkişaf mərhələsi">
+    <div class="msTop"><span id="msRankName">🌱 Kiçik Qəsəbə</span><span id="msNextPop">0/100</span></div>
+    <div class="msTrack"><div class="msFill" id="msFill" style="width:0%"></div></div>
+  </div>
+
   <div id="rciPanel" class="glass">
     <div class="rci-title">RCI TƏLƏBAT</div>
     <div class="rci-bar rci-R"><span class="lbl">R</span><div class="track"><div class="fill" id="rciR" style="width:55%"></div></div></div>
@@ -81,6 +89,13 @@
   <div id="overlayIndicator" class="glass"></div>
 </div>
 
+<!-- ROAD CONFIRM / CANCEL ACTION BAR -->
+<div id="roadConfirmBar" class="glass">
+  <span id="roadConfirmInfo">0m · $0</span>
+  <button class="rcBtn cancel" id="roadCancelBtn">❌ Ləğv et</button>
+  <button class="rcBtn confirm" id="roadConfirmBtn">✅ Tik</button>
+</div>
+
 <!-- FLOATING ROAD DRAW MODE BAR -->
 <div id="roadModeBar" class="glass">
   <button class="rmBtn active" data-rmode="straight" title="Düz yol çək">📏 Düz</button>
@@ -91,7 +106,7 @@
 
 <!-- PC HINT BAR -->
 <div id="pcHintBar" class="glass">
-  <b>WASD / Oxlar:</b> Hərəkət · <b>Sağ Klik + Sürüşdür:</b> Döndər və Əy · <b>Q/E:</b> Döndər · <b>R/F:</b> Əy · <b>Təkər:</b> Zoom
+  <b>WASD / Oxlar:</b> Hərəkət · <b>Sağ Klik + Sürüşdür:</b> Döndər və Əy · <b>Q/E:</b> Döndər · <b>R/F:</b> Əy · <b>Enter:</b> Yolu təsdiqlə
 </div>
 
 <!-- FLOATING SHEETS -->
@@ -122,11 +137,14 @@
   <div id="toolGrid"></div>
 </div>
 
-<!-- SETTINGS MODAL -->
+<!-- SETTINGS MODAL (Includes Game Title & Version) -->
 <div class="modal" id="settingsModal">
   <div class="modalBox glass">
     <div class="panelHeader">
-      <h2>⚙️ Parametrlər</h2>
+      <div>
+        <h2>⚙️ Parametrlər</h2>
+        <div style="font-size:11px; color:#94a3b8; margin-top:2px;">🌆 City on the Horizon · <b id="settingsVersionText" style="color:#7dd3fc;">v0.2.06.0</b></div>
+      </div>
       <button class="closeMini" id="closeSettingsTop">✕</button>
     </div>
 
@@ -143,6 +161,17 @@
 
     <div class="settingGroup">
       <div class="settingLabel">
+        <span>Gecə / Gündüz işıqlandırması</span>
+      </div>
+      <div class="segmented three">
+        <button class="segBtn active" data-light="auto">🌗 Avto</button>
+        <button class="segBtn" data-light="day">☀️ Gündüz</button>
+        <button class="segBtn" data-light="night">🌙 Gecə</button>
+      </div>
+    </div>
+
+    <div class="settingGroup">
+      <div class="settingLabel">
         <span>İdarəetmə bələdçisi</span>
       </div>
       <ul class="guideList" id="controlGuideList"></ul>
@@ -152,7 +181,7 @@
       <button class="mbtn secondary" id="resetCamBtn">🧭 Kameranı sıfırla (0°)</button>
       <button class="mbtn" id="closeSettingsBtn">Tamam</button>
     </div>
-    <button class="mbtn" id="btnCheckUpdate" style="width:100%;margin-top:10px;background:rgba(56,189,248,0.18);border-color:#38bdf8;">🔄 Yeniləmələri yoxla (v0.2.05.0)</button>
+    <button class="mbtn" id="btnCheckUpdate" style="width:100%;margin-top:10px;background:rgba(56,189,248,0.18);border-color:#38bdf8;">🔄 Yeniləmələri yoxla (v0.2.06.0)</button>
   </div>
 </div>
 
