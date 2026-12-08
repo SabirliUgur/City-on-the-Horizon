@@ -8,7 +8,7 @@ import { setupInput, updateKeyboardCamera, lockLandscapeOrientation } from './in
 import {
   setupUI, updateHUD, showToast, showQueryInfo,
   activatePanMode, toggleUndergroundMode, setGameSpeed,
-  updateRoadConfirmUI, renderToolGrid
+  updateGeneralConfirmUI, renderToolGrid
 } from './ui/hud.js';
 import { initUpdater, triggerSubtleHaptic } from './ui/updater.js';
 import { updateSpatialAudio, playSfx } from './audio/soundEngine.js';
@@ -25,7 +25,7 @@ function registerHooks() {
   Game.hooks.activatePanMode = activatePanMode;
   Game.hooks.toggleUndergroundMode = toggleUndergroundMode;
   Game.hooks.setGameSpeed = setGameSpeed;
-  Game.hooks.updateRoadConfirmUI = updateRoadConfirmUI;
+  Game.hooks.updateGeneralConfirmUI = updateGeneralConfirmUI;
   Game.hooks.renderToolGrid = renderToolGrid;
   Game.hooks.playSfx = playSfx;
   Game.hooks.haptic = triggerSubtleHaptic;

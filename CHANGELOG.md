@@ -1,5 +1,12 @@
 # 📋 Versiya Tarixçəsi (Changelog)
 
+
+## [v0.2.07.0] — 2026-12-08
+### Yeniliklər və Təkmilləşdirmələr
+* **Vahid Təsdiq Sistemi:** Yalnız yollar deyil, bütün bina, boru və kabellər xəritəyə dərhal tikilmir — öncə çertyoj görünüşündə yerləşdirilir, uyğunluq yoxlanılır və ✅ Tik / ❌ Ləğv et düymələri ilə təsdiqlənir.
+* **Uzun Basaraq Bina Köçürmə (Relocate):** Mövcud kommunal və xidmət binalarının üzərinə 0.5 saniyə basılı saxlayaraq onları pulsuz olaraq xəritənin başqa bir uyğun yerinə köçürmək imkanı yaradıldı.
+* **Sərt Məkan Qaydaları:** Binalar yalnız yol kənarlarına (və avtomatik yola paralel dönərək) tikilə bilər; Su nasosu və Kanalizasiya isə yalnız çay sahilində yerləşdirilə bilər.
+* **Maqnit Rejimi:** Düyün maqniti (Snap) hər zaman aktiv saxlanılaraq interfeysdən qaldırıldı.
 ## [v0.2.06.1] — 2026-12-08
 ### Düzəlişlər
 * **GitHub Self-Update Keş və Rate-Limit Həlli:** `updater.js` moduluna `cache: 'no-store'`, ehtiyat `releases.atom` oxuyucusu və Android WebView üçün birbaşa `.apk` endirmə axını əlavə edildi.

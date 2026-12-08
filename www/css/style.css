@@ -411,11 +411,7 @@ html, body {
   border-color: #38bdf8;
   color: #ffffff;
 }
-.rmBtn.snapBtn.active {
-  background: rgba(250, 204, 21, 0.22);
-  border-color: #facc15;
-  color: #fef08a;
-}
+
 
 #pcHintBar {
   position: absolute;

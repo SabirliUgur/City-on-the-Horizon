@@ -28,7 +28,7 @@
 
 <canvas id="gameCanvas"></canvas>
 
-<!-- TOP BAR (Clean, no title/version clutter) -->
+<!-- TOP BAR -->
 <div id="topBar" class="glass">
   <div class="leftTopGroup">
     <span class="modeBadge" id="hudModeBadge" title="Cihaz modunu dəyiş">💻 PC</span>
@@ -89,9 +89,9 @@
   <div id="overlayIndicator" class="glass"></div>
 </div>
 
-<!-- ROAD CONFIRM / CANCEL ACTION BAR -->
+<!-- GENERAL CONFIRM / CANCEL ACTION BAR -->
 <div id="roadConfirmBar" class="glass">
-  <span id="roadConfirmInfo">0m · $0</span>
+  <span id="roadConfirmInfo"></span>
   <button class="rcBtn cancel" id="roadCancelBtn">❌ Ləğv et</button>
   <button class="rcBtn confirm" id="roadConfirmBtn">✅ Tik</button>
 </div>
@@ -101,12 +101,11 @@
   <button class="rmBtn active" data-rmode="straight" title="Düz yol çək">📏 Düz</button>
   <button class="rmBtn" data-rmode="curved" title="3 nöqtəli əyri Bezier yol">〰️ Əyri</button>
   <button class="rmBtn" data-rmode="freehand" title="Barmaqla sərbəst cığır">✍️ Sərbəst</button>
-  <button class="rmBtn snapBtn active" id="snapToggleBtn" title="Yol və düyün maqniti">🧲</button>
 </div>
 
 <!-- PC HINT BAR -->
 <div id="pcHintBar" class="glass">
-  <b>WASD / Oxlar:</b> Hərəkət · <b>Sağ Klik + Sürüşdür:</b> Döndər və Əy · <b>Q/E:</b> Döndər · <b>R/F:</b> Əy · <b>Enter:</b> Yolu təsdiqlə
+  <b>WASD / Oxlar:</b> Hərəkət · <b>Sağ Klik + Sürüşdür:</b> Döndər və Əy · <b>Q/E:</b> Döndər · <b>R/F:</b> Əy · <b>Enter:</b> Təsdiqlə
 </div>
 
 <!-- FLOATING SHEETS -->
@@ -137,13 +136,13 @@
   <div id="toolGrid"></div>
 </div>
 
-<!-- SETTINGS MODAL (Includes Game Title & Version) -->
+<!-- SETTINGS MODAL -->
 <div class="modal" id="settingsModal">
   <div class="modalBox glass">
     <div class="panelHeader">
       <div>
         <h2>⚙️ Parametrlər</h2>
-        <div style="font-size:11px; color:#94a3b8; margin-top:2px;">🌆 City on the Horizon · <b id="settingsVersionText" style="color:#7dd3fc;">v0.2.06.1</b></div>
+        <div style="font-size:11px; color:#94a3b8; margin-top:2px;">🌆 City on the Horizon · <b id="settingsVersionText" style="color:#7dd3fc;">v0.2.07.0</b></div>
       </div>
       <button class="closeMini" id="closeSettingsTop">✕</button>
     </div>
@@ -181,7 +180,7 @@
       <button class="mbtn secondary" id="resetCamBtn">🧭 Kameranı sıfırla (0°)</button>
       <button class="mbtn" id="closeSettingsBtn">Tamam</button>
     </div>
-    <button class="mbtn" id="btnCheckUpdate" style="width:100%;margin-top:10px;background:rgba(56,189,248,0.18);border-color:#38bdf8;">🔄 Yeniləmələri yoxla (v0.2.06.1)</button>
+    <button class="mbtn" id="btnCheckUpdate" style="width:100%;margin-top:10px;background:rgba(56,189,248,0.18);border-color:#38bdf8;">🔄 Yeniləmələri yoxla (v0.2.07.0)</button>
   </div>
 </div>
 

@@ -15,7 +15,7 @@ export const Game = {
   },
 
   deviceMode: 'pc',
-  lightingMode: 'auto', // 'auto' | 'day' | 'night'
+  lightingMode: 'auto',
   soundEnabled: true,
   keysPressed: new Set(),
 
@@ -32,7 +32,7 @@ export const Game = {
 
   tick: 0,
   animTime: 0,
-  timeOfDay: 9.5, // 0..24 hours
+  timeOfDay: 9.5,
   dayCount: 1,
   milestoneIdx: 0,
   lastFrameTime: 0,
@@ -62,13 +62,15 @@ export const Game = {
   selectedTool: null,
   selectedCategory: 'roads',
   roadDrawMode: 'straight',
-  snapEnabled: true,
   overlay: null,
   undergroundMode: false,
 
-  // Draft road awaiting explicit Confirm / Cancel
+  // General Draft states for deferred building and relocation
   draftRoad: null, // { points, hover, readyToConfirm, dragHandle, validation }
-  draftUtil: null,
+  draftUtil: null, // { start, end, validation, readyToConfirm }
+  draftBuilding: null, // { type, x, y, validation, readyToConfirm }
+  relocatingBuildingId: null, // id of building being moved
+  
   isPanning: false,
   isRotating: false,
   isBuilding: false,
@@ -88,7 +90,7 @@ export const Game = {
   pinchCamStartPitch: DEFAULT_PITCH,
   pinchMidWorld: null,
 
-  saveKey: 'cityOnHorizon_v2_6_release',
+  saveKey: 'cityOnHorizon_v2_7_release',
 
   hooks: {
     updateHUD: () => {},
@@ -102,7 +104,7 @@ export const Game = {
     activatePanMode: () => {},
     toggleUndergroundMode: () => {},
     setGameSpeed: () => {},
-    updateRoadConfirmUI: () => {},
+    updateGeneralConfirmUI: () => {},
     renderToolGrid: () => {},
     playSfx: () => {},
     haptic: () => {}
@@ -355,8 +357,8 @@ export function saveGame(silent = false) {
 export function loadGame() {
   try {
     const raw = localStorage.getItem(Game.saveKey) ||
-                localStorage.getItem('cityOnHorizon_v2_4_topo') ||
-                localStorage.getItem('cityOnHorizon_v2_3_graph');
+                localStorage.getItem('cityOnHorizon_v2_6_release') ||
+                localStorage.getItem('cityOnHorizon_v2_4_topo');
     if (!raw) return false;
     deserializeCity(raw);
     return true;
@@ -377,7 +379,9 @@ export function resetGame() {
   Game.vehicles = [];
   Game.draftRoad = null;
   Game.draftUtil = null;
-  Game.hooks.updateRoadConfirmUI();
+  Game.draftBuilding = null;
+  Game.relocatingBuildingId = null;
+  Game.hooks.updateGeneralConfirmUI();
   const slider = document.getElementById('taxSlider');
   const taxVal = document.getElementById('taxVal');
   if (slider) slider.value = 10;

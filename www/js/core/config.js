@@ -1,4 +1,4 @@
-export const APP_VERSION = "0.2.06.1";
+export const APP_VERSION = "0.2.07.0";
 export const GITHUB_REPO = "SabirliUgur/City-on-the-Horizon";
 
 export const WORLD_SIZE = 1440;

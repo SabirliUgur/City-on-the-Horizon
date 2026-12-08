@@ -4,7 +4,7 @@ import {
   getPollutionAt, getLandValueAt, serializeCity, deserializeCity, resetGame
 } from '../core/state.js';
 import { updateCameraHUD, resetCameraOrientation } from '../render/camera.js';
-import { applyDeviceMode, confirmDraftRoad, cancelDraftRoad } from '../input/controls.js';
+import { applyDeviceMode, confirmGeneralDraft, cancelGeneralDraft } from '../input/controls.js';
 import { setSoundEnabled } from '../audio/soundEngine.js';
 
 export function showToast(msg) {
@@ -27,7 +27,8 @@ export function activatePanMode() {
   Game.selectedTool = null;
   Game.draftRoad = null;
   Game.draftUtil = null;
-  updateRoadConfirmUI();
+  Game.draftBuilding = null;
+  updateGeneralConfirmUI();
   document.querySelectorAll('.tool').forEach(t => t.classList.remove('active'));
   document.getElementById('panModeBtn').classList.add('active');
   document.getElementById('roadModeBar').classList.remove('show');
@@ -41,17 +42,36 @@ export function toggleUndergroundMode(forceState = null) {
   }
 }
 
-export function updateRoadConfirmUI() {
+export function updateGeneralConfirmUI() {
   const bar = document.getElementById('roadConfirmBar');
   const info = document.getElementById('roadConfirmInfo');
   const okBtn = document.getElementById('roadConfirmBtn');
   if (!bar) return;
 
+  let show = false;
+  let val = { ok: false, cost: 0, reason: '' };
+  let prefix = '';
+
   if (Game.draftRoad && Game.draftRoad.readyToConfirm && Game.selectedTool?.roadType) {
-    const val = Game.draftRoad.validation || { ok: false, cost: 0, length: 0, reason: '' };
-    info.textContent = val.ok
-      ? `${val.isBridge ? '🌉 ' : '🛣️ '}${Math.round(val.length)}m · $${val.cost}`
-      : `⚠️ ${val.reason}`;
+    show = true;
+    val = Game.draftRoad.validation || val;
+    prefix = val.isBridge ? '🌉 ' : '🛣️ ';
+    info.textContent = val.ok ? `${prefix}${Math.round(val.length || 0)}m · $${val.cost}` : `⚠️ ${val.reason}`;
+  } else if (Game.draftUtil && Game.draftUtil.readyToConfirm && Game.selectedTool?.underground) {
+    show = true;
+    val = Game.draftUtil.validation || val;
+    prefix = Game.selectedTool.underground === 'pipe' ? '🚰 ' : '🔌 ';
+    info.textContent = val.ok ? `${prefix}$${val.cost}` : `⚠️ ${val.reason}`;
+  } else if (Game.draftBuilding && Game.draftBuilding.readyToConfirm) {
+    show = true;
+    val = Game.draftBuilding.validation || val;
+    const spec = BUILDING_SPECS[Game.draftBuilding.type];
+    prefix = spec ? '🏢 ' : '';
+    const costText = Game.relocatingBuildingId ? 'Pulsuz köçürmə' : `$${spec?.cost || 0}`;
+    info.textContent = val.ok ? `${prefix}${costText}` : `⚠️ ${val.reason}`;
+  }
+
+  if (show) {
     info.style.color = val.ok ? '#7dd3fc' : '#fca5a5';
     okBtn.disabled = !val.ok;
     bar.classList.add('show');
@@ -80,14 +100,12 @@ export function updateHUD() {
   document.getElementById('sPop').textContent = Game.population.toLocaleString('az');
   document.getElementById('sMoney').textContent = fmtMoney(Game.money);
 
-  // Update 24h clock & day indicator
   const hh = String(Math.floor(Game.timeOfDay)).padStart(2, '0');
   const mm = String(Math.floor((Game.timeOfDay % 1) * 60)).padStart(2, '0');
   document.getElementById('sClock').textContent = `G${Game.dayCount} ${hh}:${mm}`;
   const isNight = Game.timeOfDay >= 20 || Game.timeOfDay < 6;
   document.getElementById('clockIcon').textContent = isNight ? '🌙' : '☀️';
 
-  // Update Milestone progress pill
   const curMs = MILESTONES[Game.milestoneIdx] || MILESTONES[0];
   const nextMs = MILESTONES[Game.milestoneIdx + 1];
   document.getElementById('msRankName').textContent = curMs.name;
@@ -234,11 +252,11 @@ export function renderToolGrid() {
       Game.selectedTool = tool;
       Game.draftRoad = null;
       Game.draftUtil = null;
-      updateRoadConfirmUI();
+      Game.draftBuilding = null;
+      updateGeneralConfirmUI();
       document.getElementById('taxPanel').classList.remove('show');
 
       document.getElementById('roadModeBar').classList.toggle('show', Boolean(tool.roadType));
-
       if (tool.underground) toggleUndergroundMode(true);
       if (tool.desc) showToast(`${tool.icon} ${tool.desc}`);
     });
@@ -328,20 +346,14 @@ export function setupUI() {
       btn.classList.add('active');
       Game.roadDrawMode = btn.dataset.rmode;
       Game.draftRoad = null;
-      updateRoadConfirmUI();
+      updateGeneralConfirmUI();
       const labels = { straight: '📏 Düz yol rejimi', curved: '〰️ 3 nöqtəli əyri Bezier rejimi', freehand: '✍️ Barmaqla sərbəst cığır rejimi' };
       showToast(labels[Game.roadDrawMode]);
     });
   });
 
-  document.getElementById('snapToggleBtn').addEventListener('click', (e) => {
-    Game.snapEnabled = !Game.snapEnabled;
-    e.currentTarget.classList.toggle('active', Game.snapEnabled);
-    showToast(Game.snapEnabled ? '🧲 Yol və düyün maqniti aktivdir' : 'Yol maqniti söndürüldü');
-  });
-
-  document.getElementById('roadConfirmBtn').addEventListener('click', confirmDraftRoad);
-  document.getElementById('roadCancelBtn').addEventListener('click', cancelDraftRoad);
+  document.getElementById('roadConfirmBtn').addEventListener('click', confirmGeneralDraft);
+  document.getElementById('roadCancelBtn').addEventListener('click', cancelGeneralDraft);
 
   document.querySelectorAll('#timeControls .tbtn').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -353,7 +365,6 @@ export function setupUI() {
   document.getElementById('panModeBtn').addEventListener('click', activatePanMode);
   document.getElementById('ugToggleBtn').addEventListener('click', () => toggleUndergroundMode());
 
-  // Sound toggle
   const soundBtn = document.getElementById('soundToggleBtn');
   const savedSound = localStorage.getItem('cityOnHorizon_sound');
   if (savedSound === '0') {
@@ -366,7 +377,6 @@ export function setupUI() {
     showToast(Game.soundEnabled ? '🔊 Səs effektləri açıldı' : '🔇 Səs bağlandı');
   });
 
-  // Day/Night lighting mode selector
   document.querySelectorAll('.segBtn[data-light]').forEach(btn => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('.segBtn[data-light]').forEach(b => b.classList.remove('active'));

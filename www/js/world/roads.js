@@ -4,7 +4,8 @@ import {
 } from '../core/config.js';
 import {
   Game, genId, clamp, rnd, inWorldBounds, isWaterAt, getElevationAt,
-  distPointToSegment, lineLineIntersection, getNodeById, getConnectedSegments
+  distPointToSegment, lineLineIntersection, getNodeById, getConnectedSegments,
+  getRiverHalfWidthAt
 } from '../core/state.js';
 
 export function evalQuadBezier(p0, ctrl, p1, t) {
@@ -34,9 +35,7 @@ export function sampleSegment(seg) {
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const pt = evalQuadBezier(n0, ctrl, n1, t);
-    if (i > 0) {
-      totalLen += Math.hypot(pt.x - rawPts[i - 1].x, pt.y - rawPts[i - 1].y);
-    }
+    if (i > 0) totalLen += Math.hypot(pt.x - rawPts[i - 1].x, pt.y - rawPts[i - 1].y);
     rawPts.push({ x: pt.x, y: pt.y, angle: pt.angle, dist: totalLen, elev: getElevationAt(pt.x, pt.y) });
   }
 
@@ -52,7 +51,7 @@ export function sampleSegment(seg) {
   let cleanLen = 0;
   let waterHits = 0;
   for (let i = 0; i < trimmed.length; i++) {
-    if (i > 0) cleanLen += Math.hypot(trimmed[i].x - trimmed[i - 1].x, trimmed[i].y - trimmed[i - 1].y);
+    if (i > 0) cleanLen += Math.hypot(trimmed[i].x - trimmed[i - 1].x, trimmed[i - 1].y - trimmed[i].y);
     trimmed[i].dist = cleanLen;
     if (isWaterAt(trimmed[i].x, trimmed[i].y)) waterHits++;
   }
@@ -97,7 +96,6 @@ export function getPointAlongSamples(samples, dist) {
 
 export function regenerateLotsForSegment(seg, preservedZones = []) {
   Game.lots = Game.lots.filter(l => l.segId !== seg.id);
-
   if (seg.type === 'highway' || seg.isBridge || seg.length < 36) return;
   const spec = ROAD_SPECS[seg.type] || ROAD_SPECS.road_local;
   const lotW = 28;
@@ -139,7 +137,7 @@ export function regenerateLotsForSegment(seg, preservedZones = []) {
       }
       if (!overlaps) {
         for (const b of Game.buildings) {
-          if (Math.hypot(lx - b.x, ly - b.y) < Math.max(b.w, b.d) * 0.6 + 14) { overlaps = true; break; }
+          if (b.id !== Game.relocatingBuildingId && Math.hypot(lx - b.x, ly - b.y) < Math.max(b.w, b.d) * 0.6 + 14) { overlaps = true; break; }
         }
       }
       if (overlaps) continue;
@@ -207,9 +205,7 @@ export function initWorld() {
 export function snapRoadPoint(wx, wy, anchorPt = null) {
   let x = clamp(wx, WORLD_MARGIN, WORLD_SIZE - WORLD_MARGIN);
   let y = clamp(wy, WORLD_MARGIN, WORLD_SIZE - WORLD_MARGIN);
-  if (!Game.snapEnabled) return { x, y, snapType: null, nodeId: null, splitSeg: null };
 
-  // 1. Pinpoint snap to existing road nodes & roundabouts
   let bestNode = null;
   let bestNodeDist = Infinity;
   for (const n of Game.nodes) {
@@ -225,15 +221,13 @@ export function snapRoadPoint(wx, wy, anchorPt = null) {
     return { x: bestNode.x, y: bestNode.y, snapType: 'node', nodeId: bestNode.id, splitSeg: null };
   }
 
-  // 2. Snap to existing non-bridge road segment (or its endpoints if close)
   let bestHit = null;
   let bestSeg = null;
   let bestSegDist = SNAP_SEG_DIST;
   for (const seg of Game.segments) {
     if (!seg.samples || seg.samples.length < 2 || seg.isBridge) continue;
     for (let i = 0; i < seg.samples.length - 1; i++) {
-      const a = seg.samples[i];
-      const b = seg.samples[i + 1];
+      const a = seg.samples[i], b = seg.samples[i + 1];
       const hit = distPointToSegment(x, y, a.x, a.y, b.x, b.y);
       if (hit.dist < bestSegDist && !isWaterAt(hit.x, hit.y)) {
         bestSegDist = hit.dist;
@@ -243,7 +237,6 @@ export function snapRoadPoint(wx, wy, anchorPt = null) {
     }
   }
   if (bestSeg && bestHit) {
-    // Check if hit point is very close to segment's start or end node
     const nStart = getNodeById(bestSeg.startId);
     const nEnd = getNodeById(bestSeg.endId);
     if (nStart && Math.hypot(bestHit.x - nStart.x, bestHit.y - nStart.y) < 18) {
@@ -255,7 +248,6 @@ export function snapRoadPoint(wx, wy, anchorPt = null) {
     return { x: bestHit.x, y: bestHit.y, snapType: 'segment', nodeId: null, splitSeg: bestSeg };
   }
 
-  // 3. 45-degree angle snap
   if (anchorPt) {
     const dx = x - anchorPt.x;
     const dy = y - anchorPt.y;
@@ -322,21 +314,17 @@ function getOrCreateNodeAt(x, y, splitSeg = null) {
   }
   const node = { id: genId(), x, y, isRoundabout: false, isExternal: false };
   Game.nodes.push(node);
-  if (splitSeg) {
-    splitSegmentAtNode(splitSeg, node);
-  }
+  if (splitSeg) splitSegmentAtNode(splitSeg, node);
   return node;
 }
 
 export function validateRoadCurve(p0, ctrl, p1, roadType) {
   const spec = ROAD_SPECS[roadType] || ROAD_SPECS.road_local;
   const chord = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-  if (chord < 22) {
-    return { ok: false, reason: 'Yol çox qısadır', cost: 0, length: chord, isBridge: false };
-  }
+  if (chord < 22) return { ok: false, reason: 'Yol çox qısadır', cost: 0, length: chord, isBridge: false };
 
   if (!inWorldBounds(p0.x, p0.y, WORLD_MARGIN) || !inWorldBounds(p1.x, p1.y, WORLD_MARGIN)) {
-    return { ok: false, reason: 'Xəritə sərhədindən kənara yol çəkmək olmaz', cost: 0, length: chord, isBridge: false };
+    return { ok: false, reason: 'Xəritə sərhədindən kənara çıxmaq olmaz', cost: 0, length: chord, isBridge: false };
   }
 
   if (isWaterAt(p0.x, p0.y) || isWaterAt(p1.x, p1.y)) {
@@ -345,8 +333,7 @@ export function validateRoadCurve(p0, ctrl, p1, roadType) {
 
   const steps = Math.max(10, Math.ceil(chord / 10));
   const pts = [];
-  let totalLen = 0;
-  let waterCount = 0;
+  let totalLen = 0, waterCount = 0;
 
   for (let i = 0; i <= steps; i++) {
     const pt = evalQuadBezier(p0, ctrl, p1, i / steps);
@@ -384,14 +371,10 @@ export function validateRoadCurve(p0, ctrl, p1, roadType) {
     for (let i = 1; i < pts.length - 1; i++) {
       const pt = pts[i];
       if (Math.hypot(pt.x - p0.x, pt.y - p0.y) < 36 || Math.hypot(pt.x - p1.x, pt.y - p1.y) < 36) continue;
-
       for (let k = 0; k < seg.samples.length - 1; k++) {
         const a = seg.samples[k], b = seg.samples[k + 1];
         const hit = distPointToSegment(pt.x, pt.y, a.x, a.y, b.x, b.y);
-        if (hit.dist < minSep) {
-          closeSamples++;
-          break;
-        }
+        if (hit.dist < minSep) { closeSamples++; break; }
       }
     }
     if (closeSamples >= 2) {
@@ -416,7 +399,6 @@ export function validateRoadCurve(p0, ctrl, p1, roadType) {
   if (Game.money < cost) {
     return { ok: false, reason: `Büdcə çatmır ($${cost})`, cost, length: totalLen, isBridge };
   }
-
   return { ok: true, reason: null, cost, length: totalLen, isBridge };
 }
 
@@ -424,16 +406,11 @@ export function buildRoadSegment(pStart, pCtrl, pEnd, roadType) {
   const snap0 = snapRoadPoint(pStart.x, pStart.y);
   const snap1 = snapRoadPoint(pEnd.x, pEnd.y, snap0);
   const ctrl = pCtrl || { x: (snap0.x + snap1.x) * 0.5, y: (snap0.y + snap1.y) * 0.5 };
-
   const check = validateRoadCurve(snap0, ctrl, snap1, roadType);
-  if (!check.ok) {
-    Game.hooks.showToast(`⚠️ ${check.reason}`);
-    return false;
-  }
+  if (!check.ok) return false;
 
   Game.money -= check.cost;
-  Game.hooks.haptic(8);
-
+  
   const steps = Math.max(8, Math.ceil(check.length / 16));
   const poly = [];
   let accDist = 0;
@@ -465,11 +442,10 @@ export function buildRoadSegment(pStart, pCtrl, pEnd, roadType) {
   }
 
   crossings.sort((a, b) => a.along - b.along);
-
   const startNode = snap0.nodeId ? getNodeById(snap0.nodeId) : getOrCreateNodeAt(snap0.x, snap0.y, snap0.splitSeg);
   const endNode = snap1.nodeId ? getNodeById(snap1.nodeId) : getOrCreateNodeAt(snap1.x, snap1.y, snap1.splitSeg);
-
   const chainNodes = [startNode];
+
   for (const cr of crossings) {
     let targetSeg = Game.segments.find(s => s.id === cr.segId);
     if (!targetSeg) {
@@ -494,23 +470,10 @@ export function buildRoadSegment(pStart, pCtrl, pEnd, roadType) {
 
   const spec = ROAD_SPECS[roadType] || ROAD_SPECS.road_local;
   for (let i = 0; i < chainNodes.length - 1; i++) {
-    const nA = chainNodes[i];
-    const nB = chainNodes[i + 1];
+    const nA = chainNodes[i], nB = chainNodes[i + 1];
     const segCtrlX = chainNodes.length === 2 ? ctrl.x : (nA.x + nB.x) * 0.5;
     const segCtrlY = chainNodes.length === 2 ? ctrl.y : (nA.y + nB.y) * 0.5;
-
-    const newSeg = {
-      id: genId(),
-      startId: nA.id,
-      endId: nB.id,
-      ctrlX: segCtrlX,
-      ctrlY: segCtrlY,
-      type: roadType,
-      traffic: 0,
-      samples: [],
-      length: 0,
-      isBridge: false
-    };
+    const newSeg = { id: genId(), startId: nA.id, endId: nB.id, ctrlX: segCtrlX, ctrlY: segCtrlY, type: roadType, traffic: 0, samples: [], length: 0, isBridge: false };
     Game.segments.push(newSeg);
     sampleSegment(newSeg);
     regenerateLotsForSegment(newSeg);
@@ -521,12 +484,6 @@ export function buildRoadSegment(pStart, pCtrl, pEnd, roadType) {
       }
       return true;
     });
-  }
-
-  if (check.isBridge) {
-    Game.hooks.showToast('🌉 Çay üzərindən körpü inşa edildi!');
-  } else if (crossings.length > 0) {
-    Game.hooks.showToast(`✚ ${crossings.length} yeni yol kəsişməsi yaradıldı`);
   }
 
   Game.hooks.rebuildTransitNetwork();
@@ -542,45 +499,29 @@ export function tryUpgradeToRoundabout(wx, wy) {
     if (isWaterAt(n.x, n.y)) continue;
     const d = Math.hypot(wx - n.x, wy - n.y);
     if (d < bestDist && getConnectedSegments(n.id).length >= 2) {
-      bestDist = d;
-      target = n;
+      bestDist = d; target = n;
     }
   }
-  if (!target) {
-    Game.hooks.showToast('⭕ Dairə yaratmaq üçün iki yolun kəsişməsinə klikləyin!');
-    return false;
-  }
-  if (target.isRoundabout) {
-    Game.hooks.showToast('Bu kəsişmə artıq dairədir');
-    return false;
-  }
-  if (Game.money < 400) {
-    Game.hooks.showToast('Dairə üçün $400 lazımdır!');
-    return false;
-  }
+  if (!target) return false;
+  if (target.isRoundabout) return false;
+  if (Game.money < 400) return false;
 
   Game.money -= 400;
   target.isRoundabout = true;
-  Game.hooks.haptic(10);
 
   for (const seg of getConnectedSegments(target.id)) {
     sampleSegment(seg);
     regenerateLotsForSegment(seg);
   }
   Game.hooks.updateHUD();
-  Game.hooks.showToast('⭕ Təkistiqamətli dairəvi kəsişmə yaradıldı!');
   return true;
 }
 
 export function paintZoneBrush(wx, wy, zoneType) {
   let zonedCount = 0;
-  const brushR = 32;
   for (const lot of Game.lots) {
-    if (Math.hypot(wx - lot.x, wy - lot.y) <= brushR && lot.zone !== zoneType) {
-      if (Game.money < 15) {
-        Game.hooks.showToast('Kifayət qədər büdcə yoxdur!');
-        break;
-      }
+    if (Math.hypot(wx - lot.x, wy - lot.y) <= 32 && lot.zone !== zoneType) {
+      if (Game.money < 15) break;
       Game.money -= 15;
       lot.zone = zoneType;
       lot.level = 0;
@@ -588,108 +529,115 @@ export function paintZoneBrush(wx, wy, zoneType) {
     }
   }
   if (zonedCount > 0) {
-    Game.hooks.haptic(6);
     Game.hooks.updateUtilities();
     Game.hooks.updateHUD();
-
-    const sampleLot = Game.lots.find(l => l.zone === zoneType);
-    if (sampleLot && (!sampleLot.powered || !sampleLot.watered || !sampleLot.sewaged)) {
-      const missing = [];
-      if (!sampleLot.powered) missing.push('⚡ Elektrik');
-      if (!sampleLot.watered) missing.push('💧 Su');
-      if (!sampleLot.sewaged) missing.push('🚽 Kanalizasiya');
-      Game.hooks.showToast(`Əhali gəlməsi üçün çatışmır: ${missing.join(', ')}`);
-    }
     return true;
   }
   return false;
 }
 
-export function placeCivicBuilding(wx, wy, buildingType) {
+export function validateBuildingPlacement(wx, wy, buildingType, excludeId = null) {
   const spec = BUILDING_SPECS[buildingType];
-  if (!spec) return false;
-  if (!inWorldBounds(wx, wy, WORLD_MARGIN)) return false;
+  if (!spec) return { ok: false, reason: 'Naməlum bina' };
+  if (!inWorldBounds(wx, wy, WORLD_MARGIN)) return { ok: false, reason: 'Xəritə sərhədindən kənara tikmək olmaz' };
 
-  if (buildingType !== 'water_pump' && isWaterAt(wx, wy)) {
-    Game.hooks.showToast('Su hövzəsinin üzərində bina tikmək olmaz!');
-    return false;
-  }
+  const isWaterPlant = buildingType === 'water_pump' || buildingType === 'sewage_plant';
+  const onWater = isWaterAt(wx, wy);
 
-  if (Game.money < spec.cost) {
-    Game.hooks.showToast(`Kifayət qədər büdcə yoxdur ($${spec.cost})`);
-    return false;
+  if (isWaterPlant) {
+    // Must be placed on the immediate riverbank
+    const hw = getRiverHalfWidthAt(wy);
+    const dToCenter = getRiverDist(wx, wy);
+    if (dToCenter < hw - 10) return { ok: false, reason: 'Tamamilə suyun içində tikilə bilməz' };
+    if (dToCenter > hw + 38) return { ok: false, reason: '💧 Yalnız su hövzəsinin sahilində yerləşdirilməlidir!' };
+  } else if (onWater) {
+    return { ok: false, reason: 'Su hövzəsinin üzərində bina tikmək olmaz' };
   }
 
   let angle = 0;
-  let nearestRoadDist = Infinity;
-  for (const seg of Game.segments) {
-    if (!seg.samples) continue;
-    const rSpec = ROAD_SPECS[seg.type] || ROAD_SPECS.road_local;
-    for (const sp of seg.samples) {
-      const d = Math.hypot(wx - sp.x, wy - sp.y);
-      if (d < rSpec.width * 0.5 + Math.min(spec.w, spec.d) * 0.42 && buildingType !== 'bus_stop') {
-        Game.hooks.showToast('Yolun üzərində tikmək olmaz!');
-        return false;
+  if (isWaterPlant) {
+    angle = wx > riverCenterX(wy) ? Math.PI : 0; // Face the river
+  } else {
+    // Regular buildings MUST snap to a road
+    let nearestRoadDist = Infinity;
+    for (const seg of Game.segments) {
+      if (!seg.samples) continue;
+      for (const sp of seg.samples) {
+        const d = Math.hypot(wx - sp.x, wy - sp.y);
+        if (d < nearestRoadDist) {
+          nearestRoadDist = d;
+          angle = sp.angle;
+        }
       }
-      if (d < nearestRoadDist) {
-        nearestRoadDist = d;
-        angle = sp.angle;
+    }
+    if (nearestRoadDist > 120) return { ok: false, reason: '🛣️ Yalnız yol kənarında yerləşdirilməlidir!' };
+    
+    // Check if directly blocking a road
+    for (const seg of Game.segments) {
+      if (!seg.samples) continue;
+      const rSpec = ROAD_SPECS[seg.type] || ROAD_SPECS.road_local;
+      for (const sp of seg.samples) {
+        if (Math.hypot(wx - sp.x, wy - sp.y) < rSpec.width * 0.5 + Math.min(spec.w, spec.d) * 0.42) {
+          return { ok: false, reason: 'Yolun üzərində tikmək olmaz' };
+        }
       }
     }
   }
-
-  if (buildingType === 'bus_stop' && nearestRoadDist > 42) {
-    Game.hooks.showToast('🚌 Avtobus dayanacağı yolun kənarında qurulmalıdır!');
-    return false;
-  }
-
-  if (nearestRoadDist > 120) angle = 0;
 
   for (const b of Game.buildings) {
-    if (Math.hypot(wx - b.x, wy - b.y) < (Math.max(spec.w, spec.d) + Math.max(b.w, b.d)) * 0.48) {
-      Game.hooks.showToast('Başqa tikiliyə çox yaxındır!');
-      return false;
+    if (b.id !== excludeId && Math.hypot(wx - b.x, wy - b.y) < (Math.max(spec.w, spec.d) + Math.max(b.w, b.d)) * 0.48) {
+      return { ok: false, reason: 'Başqa tikiliyə çox yaxındır' };
     }
   }
 
-  Game.money -= spec.cost;
-  Game.hooks.haptic(8);
+  // Cost check only applies if it's a new placement (not relocating)
+  if (!excludeId && Game.money < spec.cost) {
+    return { ok: false, reason: `Büdcə çatmır ($${spec.cost})` };
+  }
+
+  return { ok: true, reason: null, angle };
+}
+
+export function placeCivicBuilding(wx, wy, buildingType, excludeId = null) {
+  const spec = BUILDING_SPECS[buildingType];
+  const val = validateBuildingPlacement(wx, wy, buildingType, excludeId);
+  if (!val.ok) return false;
+
+  if (excludeId) {
+    // Relocating existing building
+    const b = Game.buildings.find(b => b.id === excludeId);
+    if (b) {
+      b.x = wx; b.y = wy; b.angle = val.angle;
+    }
+  } else {
+    // New build
+    Game.money -= spec.cost;
+    Game.buildings.push({
+      id: genId(), type: buildingType, x: wx, y: wy, angle: val.angle,
+      w: spec.w, d: spec.d, h: spec.h, powered: false, watered: false, sewaged: false
+    });
+  }
 
   Game.lots = Game.lots.filter(l => Math.hypot(wx - l.x, wy - l.y) > Math.max(spec.w, spec.d) * 0.55);
   Game.trees = Game.trees.filter(tr => Math.hypot(wx - tr.x, wy - tr.y) > Math.max(spec.w, spec.d) * 0.6);
 
-  Game.buildings.push({
-    id: genId(),
-    type: buildingType,
-    x: wx,
-    y: wy,
-    angle,
-    w: spec.w,
-    d: spec.d,
-    h: spec.h,
-    powered: false,
-    watered: false,
-    sewaged: false
-  });
-
-  if (buildingType === 'bus_stop') {
-    Game.hooks.rebuildTransitNetwork();
-    Game.hooks.showToast('🚌 Avtobus dayanacağı marşrut şəbəkəsinə qoşuldu!');
-  }
-
+  if (buildingType === 'bus_stop') Game.hooks.rebuildTransitNetwork();
   Game.hooks.updateUtilities();
   Game.hooks.updateHUD();
   return true;
 }
 
-export function buildUtilityLine(p0, p1, kind) {
+export function validateUtilityLine(p0, p1, kind) {
   const len = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-  if (len < 16) return false;
+  if (len < 16) return { ok: false, cost: 0, reason: 'Çox qısadır' };
   const cost = Math.max(15, Math.round((len / 40) * (kind === 'pipe' ? 25 : 20)));
-  if (Game.money < cost) {
-    Game.hooks.showToast('Kifayət qədər büdcə yoxdur!');
-    return false;
-  }
+  if (Game.money < cost) return { ok: false, cost, reason: `Büdcə çatmır ($${cost})` };
+  return { ok: true, cost, reason: null };
+}
+
+export function buildUtilityLine(p0, p1, kind) {
+  const val = validateUtilityLine(p0, p1, kind);
+  if (!val.ok) return false;
 
   const snapUtil = (pt) => {
     for (const un of Game.utilNodes) {
@@ -704,8 +652,7 @@ export function buildUtilityLine(p0, p1, kind) {
   const b = snapUtil(p1);
   if (a.id === b.id) return false;
 
-  Game.money -= cost;
-  Game.hooks.haptic(7);
+  Game.money -= val.cost;
   Game.utilEdges.push({ id: genId(), aId: a.id, bId: b.id, kind, active: false });
   Game.hooks.updateUtilities();
   Game.hooks.updateHUD();
@@ -728,7 +675,6 @@ export function bulldozeAt(wx, wy) {
         Game.utilEdges.splice(i, 1);
         Game.hooks.updateUtilities();
         Game.hooks.updateHUD();
-        Game.hooks.haptic(8);
         return true;
       }
     }
@@ -743,7 +689,6 @@ export function bulldozeAt(wx, wy) {
       if (wasBus) Game.hooks.rebuildTransitNetwork();
       Game.hooks.updateUtilities();
       Game.hooks.updateHUD();
-      Game.hooks.haptic(8);
       return true;
     }
   }
@@ -755,7 +700,6 @@ export function bulldozeAt(wx, wy) {
       l.level = 0;
       Game.hooks.updateUtilities();
       Game.hooks.updateHUD();
-      Game.hooks.haptic(8);
       return true;
     }
   }
@@ -769,7 +713,6 @@ export function bulldozeAt(wx, wy) {
         regenerateLotsForSegment(s);
       }
       Game.hooks.updateHUD();
-      Game.hooks.haptic(8);
       return true;
     }
   }
@@ -780,10 +723,7 @@ export function bulldozeAt(wx, wy) {
     let hit = false;
     for (let k = 0; k < seg.samples.length - 1; k++) {
       const a = seg.samples[k], b = seg.samples[k + 1];
-      if (distPointToSegment(wx, wy, a.x, a.y, b.x, b.y).dist < 18) {
-        hit = true;
-        break;
-      }
+      if (distPointToSegment(wx, wy, a.x, a.y, b.x, b.y).dist < 18) { hit = true; break; }
     }
     if (hit) {
       Game.money -= 20;
@@ -793,7 +733,6 @@ export function bulldozeAt(wx, wy) {
       Game.hooks.rebuildTransitNetwork();
       Game.hooks.updateUtilities();
       Game.hooks.updateHUD();
-      Game.hooks.haptic(8);
       return true;
     }
   }
