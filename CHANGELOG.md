@@ -1,6 +1,13 @@
 # 📋 Versiya Tarixçəsi (Changelog)
 
 
+
+## [v0.2.08.0] — 2026-12-08
+### Qrafika, UX və Qayda Düzəlişləri
+* **Ağıllı Qrafika:** Binalar yalnız 'Zonalar' kateqoriyası aktiv olduqda qırmızı/göy/sarı (RCI) rənglərində görünür; normal rejimdə isə binalar tamamilə realist tekstura rənglərində (kərpic, beton, şüşə, metal) render olunur.
+* **Yol Bucaq Göstəricisi:** Yol çəkərkən təsdiq panelində məsafə və qiymət ilə yanaşı, yolun kəsişmə bucağı da (məsələn: 45°) canlı görünür.
+* **Sahil Zolağı Dözümlülüyü:** Su nasosu və Kanalizasiya qurğularını sahildə tikmək üçün məhdudiyyət genişləndirildi (su kənarındakı 100 metrlik zolaqda rahatlıqla yerləşdirilə bilər).
+* **Uzun Basaraq Köçürmə (Relocate) Xətası Həll Edildi:** Binaları seçdikdən sonra barmaqla sürüşdürmək problemi aradan qaldırıldı, binalar artıq rəvan şəkildə kursoru izləyir.
 ## [v0.2.07.0] — 2026-12-08
 ### Yeniliklər və Təkmilləşdirmələr
 * **Vahid Təsdiq Sistemi:** Yalnız yollar deyil, bütün bina, boru və kabellər xəritəyə dərhal tikilmir — öncə çertyoj görünüşündə yerləşdirilir, uyğunluq yoxlanılır və ✅ Tik / ❌ Ləğv et düymələri ilə təsdiqlənir.

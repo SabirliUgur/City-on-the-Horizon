@@ -5,7 +5,7 @@ import {
 import {
   Game, genId, clamp, rnd, inWorldBounds, isWaterAt, getElevationAt,
   distPointToSegment, lineLineIntersection, getNodeById, getConnectedSegments,
-  getRiverHalfWidthAt
+  getRiverHalfWidthAt, riverCenterX
 } from '../core/state.js';
 
 export function evalQuadBezier(p0, ctrl, p1, t) {
@@ -321,14 +321,18 @@ function getOrCreateNodeAt(x, y, splitSeg = null) {
 export function validateRoadCurve(p0, ctrl, p1, roadType) {
   const spec = ROAD_SPECS[roadType] || ROAD_SPECS.road_local;
   const chord = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-  if (chord < 22) return { ok: false, reason: 'Yol çox qısadır', cost: 0, length: chord, isBridge: false };
+  
+  // Angle display feature
+  const angleDeg = Math.round(((Math.atan2(p1.y - p0.y, p1.x - p0.x) * 180 / Math.PI) + 360) % 360);
+
+  if (chord < 22) return { ok: false, reason: 'Yol çox qısadır', cost: 0, length: chord, isBridge: false, angleDeg };
 
   if (!inWorldBounds(p0.x, p0.y, WORLD_MARGIN) || !inWorldBounds(p1.x, p1.y, WORLD_MARGIN)) {
-    return { ok: false, reason: 'Xəritə sərhədindən kənara çıxmaq olmaz', cost: 0, length: chord, isBridge: false };
+    return { ok: false, reason: 'Xəritə sərhədindən kənara çıxmaq olmaz', cost: 0, length: chord, isBridge: false, angleDeg };
   }
 
   if (isWaterAt(p0.x, p0.y) || isWaterAt(p1.x, p1.y)) {
-    return { ok: false, reason: 'Yol çayın içində başlaya və ya bitə bilməz', cost: 0, length: chord, isBridge: false };
+    return { ok: false, reason: 'Yol çayın içində başlaya və ya bitə bilməz', cost: 0, length: chord, isBridge: false, angleDeg };
   }
 
   const steps = Math.max(10, Math.ceil(chord / 10));
@@ -340,7 +344,7 @@ export function validateRoadCurve(p0, ctrl, p1, roadType) {
     if (i > 0) totalLen += Math.hypot(pt.x - pts[i - 1].x, pt.y - pts[i - 1].y);
     pts.push(pt);
     if (!inWorldBounds(pt.x, pt.y, WORLD_MARGIN)) {
-      return { ok: false, reason: 'Yol xəritə sərhədinə toxunur', cost: 0, length: totalLen, isBridge: false };
+      return { ok: false, reason: 'Yol xəritə sərhədinə toxunur', cost: 0, length: totalLen, isBridge: false, angleDeg };
     }
     if (isWaterAt(pt.x, pt.y)) waterCount++;
   }
@@ -352,12 +356,12 @@ export function validateRoadCurve(p0, ctrl, p1, roadType) {
     const pt = pts[i];
     for (const b of Game.buildings) {
       if (Math.hypot(pt.x - b.x, pt.y - b.y) < Math.max(b.w, b.d) * 0.52 + halfW) {
-        return { ok: false, reason: 'Tikilinin üzərindən yol çəkmək olmaz', cost: 0, length: totalLen, isBridge };
+        return { ok: false, reason: 'Tikilinin üzərindən yol çəkmək olmaz', cost: 0, length: totalLen, isBridge, angleDeg };
       }
     }
     for (const l of Game.lots) {
       if (l.zone && Math.hypot(pt.x - l.x, pt.y - l.y) < 14 + halfW) {
-        return { ok: false, reason: 'Zonalanmış ərazinin üzərindən yol çəkmək olmaz', cost: 0, length: totalLen, isBridge };
+        return { ok: false, reason: 'Zonalanmış ərazinin üzərindən yol çəkmək olmaz', cost: 0, length: totalLen, isBridge, angleDeg };
       }
     }
   }
@@ -378,7 +382,7 @@ export function validateRoadCurve(p0, ctrl, p1, roadType) {
       }
     }
     if (closeSamples >= 2) {
-      return { ok: false, reason: 'Mövcud yolun üstünə yol çəkmək olmaz', cost: 0, length: totalLen, isBridge };
+      return { ok: false, reason: 'Mövcud yolun üstünə yol çəkmək olmaz', cost: 0, length: totalLen, isBridge, angleDeg };
     }
 
     for (let i = 0; i < pts.length - 1; i++) {
@@ -388,7 +392,7 @@ export function validateRoadCurve(p0, ctrl, p1, roadType) {
           seg.samples[k].x, seg.samples[k].y, seg.samples[k + 1].x, seg.samples[k + 1].y
         );
         if (cross && (seg.isBridge || isWaterAt(cross.x, cross.y))) {
-          return { ok: false, reason: 'Körpü və ya su üzərində kəsişmə yaratmaq olmaz', cost: 0, length: totalLen, isBridge };
+          return { ok: false, reason: 'Körpü və ya su üzərində kəsişmə yaratmaq olmaz', cost: 0, length: totalLen, isBridge, angleDeg };
         }
       }
     }
@@ -397,9 +401,9 @@ export function validateRoadCurve(p0, ctrl, p1, roadType) {
   const mult = isBridge ? 2.2 : 1.0;
   const cost = Math.max(25, Math.round((totalLen / 40) * spec.costPerUnit * 40 * mult));
   if (Game.money < cost) {
-    return { ok: false, reason: `Büdcə çatmır ($${cost})`, cost, length: totalLen, isBridge };
+    return { ok: false, reason: `Büdcə çatmır ($${cost})`, cost, length: totalLen, isBridge, angleDeg };
   }
-  return { ok: true, reason: null, cost, length: totalLen, isBridge };
+  return { ok: true, reason: null, cost, length: totalLen, isBridge, angleDeg };
 }
 
 export function buildRoadSegment(pStart, pCtrl, pEnd, roadType) {
@@ -543,22 +547,18 @@ export function validateBuildingPlacement(wx, wy, buildingType, excludeId = null
 
   const isWaterPlant = buildingType === 'water_pump' || buildingType === 'sewage_plant';
   const onWater = isWaterAt(wx, wy);
+  let angle = 0;
 
   if (isWaterPlant) {
-    // Must be placed on the immediate riverbank
     const hw = getRiverHalfWidthAt(wy);
     const dToCenter = getRiverDist(wx, wy);
-    if (dToCenter < hw - 10) return { ok: false, reason: 'Tamamilə suyun içində tikilə bilməz' };
-    if (dToCenter > hw + 38) return { ok: false, reason: '💧 Yalnız su hövzəsinin sahilində yerləşdirilməlidir!' };
+    // Extends bank leniency to 110 pixels so it easily snaps along river edge
+    if (dToCenter < hw - 20) return { ok: false, reason: 'Tamamilə suyun içində tikilə bilməz' };
+    if (dToCenter > hw + 110) return { ok: false, reason: '💧 Yalnız su hövzəsinin sahilində yerləşdirilməlidir!' };
+    angle = wx > riverCenterX(wy) ? Math.PI : 0;
   } else if (onWater) {
     return { ok: false, reason: 'Su hövzəsinin üzərində bina tikmək olmaz' };
-  }
-
-  let angle = 0;
-  if (isWaterPlant) {
-    angle = wx > riverCenterX(wy) ? Math.PI : 0; // Face the river
   } else {
-    // Regular buildings MUST snap to a road
     let nearestRoadDist = Infinity;
     for (const seg of Game.segments) {
       if (!seg.samples) continue;
@@ -572,7 +572,6 @@ export function validateBuildingPlacement(wx, wy, buildingType, excludeId = null
     }
     if (nearestRoadDist > 120) return { ok: false, reason: '🛣️ Yalnız yol kənarında yerləşdirilməlidir!' };
     
-    // Check if directly blocking a road
     for (const seg of Game.segments) {
       if (!seg.samples) continue;
       const rSpec = ROAD_SPECS[seg.type] || ROAD_SPECS.road_local;
@@ -590,7 +589,6 @@ export function validateBuildingPlacement(wx, wy, buildingType, excludeId = null
     }
   }
 
-  // Cost check only applies if it's a new placement (not relocating)
   if (!excludeId && Game.money < spec.cost) {
     return { ok: false, reason: `Büdcə çatmır ($${spec.cost})` };
   }
@@ -604,13 +602,9 @@ export function placeCivicBuilding(wx, wy, buildingType, excludeId = null) {
   if (!val.ok) return false;
 
   if (excludeId) {
-    // Relocating existing building
     const b = Game.buildings.find(b => b.id === excludeId);
-    if (b) {
-      b.x = wx; b.y = wy; b.angle = val.angle;
-    }
+    if (b) { b.x = wx; b.y = wy; b.angle = val.angle; }
   } else {
-    // New build
     Game.money -= spec.cost;
     Game.buildings.push({
       id: genId(), type: buildingType, x: wx, y: wy, angle: val.angle,

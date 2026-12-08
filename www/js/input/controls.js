@@ -219,6 +219,7 @@ function tryStartLongPress(wp) {
       Game.hooks.haptic(15);
       Game.relocatingBuildingId = b.id;
       Game.draftBuilding = { type: b.type, x: wp.x, y: wp.y, readyToConfirm: true, validation: null };
+      Game.isBuilding = true; // FIX: Switch to building mode instantly so drag works
       updateDraftValidation();
       return;
     }
@@ -265,15 +266,15 @@ function onPointerDown(e) {
         if (Math.hypot(e.clientX - Game.pointerStart.x, e.clientY - Game.pointerStart.y) < 10) {
           tryStartLongPress(wp);
         }
-      }, 450);
+      }, 350);
     } else if (tool && tool.id === 'query') {
       Game.hooks.showQueryInfo(wp.x, wp.y);
       Game.isPanning = true;
     } else if (tool && tool.special === 'roundabout') {
       if (tryUpgradeToRoundabout(wp.x, wp.y)) Game.hooks.playSfx('build');
     } else if (Game.draftBuilding) {
-      if (Math.hypot(wp.x - Game.draftBuilding.x, wp.y - Game.draftBuilding.y) < 35) {
-        Game.isBuilding = true; // start drag
+      if (Math.hypot(wp.x - Game.draftBuilding.x, wp.y - Game.draftBuilding.y) < 45) {
+        Game.isBuilding = true;
       } else {
         Game.isPanning = true;
       }
@@ -328,7 +329,7 @@ function onPointerDown(e) {
       if (bulldozeAt(wp.x, wp.y)) Game.hooks.playSfx('bulldoze');
     }
   } else if (Game.pointers.size === 2) {
-    if (longPressTimer) clearTimeout(longPressTimer);
+    if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
     Game.isBuilding = false;
     Game.isPanning = false;
     if (Game.draftRoad) Game.draftRoad.dragHandle = null;
@@ -360,6 +361,7 @@ function onPointerMove(e) {
     longPressTimer = null;
   }
 
+  // Handle building drag
   if (Game.draftBuilding && Game.isBuilding) {
     Game.draftBuilding.x = wp.x;
     Game.draftBuilding.y = wp.y;
