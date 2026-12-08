@@ -26,12 +26,19 @@ export function updateZones() {
     const hasAllUtils = l.powered && l.watered && l.sewaged;
     const demandVal = l.zone === 'R' ? Game.demand.R : (l.zone === 'C' ? Game.demand.C : Game.demand.I);
 
-    // Fast initial settlement (level 0 -> 1) when utilities are connected
-    const buildRate = l.level === 0 ? 0.26 : 0.09;
-    if (hasAllUtils && l.level < 3 && demandVal > 30 && Math.random() < buildRate * (demandVal / 100)) {
-      l.level++;
-    } else if ((!hasAllUtils || demandVal < 12) && l.level > 0 && Math.random() < 0.03) {
-      l.level--;
+    if (hasAllUtils) {
+      l.shortageTicks = 0;
+      const buildRate = l.level === 0 ? 0.28 : 0.085;
+      if (l.level < 3 && demandVal > 30 && Math.random() < buildRate * (demandVal / 100)) {
+        l.level++;
+      }
+    } else {
+      l.shortageTicks = (l.shortageTicks || 0) + 1;
+      // 14-tick grace period before downgrading so temporary capacity spikes don't destroy buildings
+      if (l.shortageTicks >= 14 && l.level > 0 && Math.random() < 0.08) {
+        l.level--;
+        l.shortageTicks = 6;
+      }
     }
   }
 }
@@ -126,7 +133,6 @@ function spawnCommuterVehicle(validSegs) {
     nStart = findNearestRoadNode(toWork ? rLot.x : wLot.x, toWork ? rLot.y : wLot.y, 130);
     nGoal = findNearestRoadNode(toWork ? wLot.x : rLot.x, toWork ? wLot.y : rLot.y, 130);
   } else if (resLots.length > 0 && extNode) {
-    // New immigrants arriving from highway to their new homes!
     const rLot = resLots[rndi(0, resLots.length - 1)];
     nStart = extNode;
     nGoal = findNearestRoadNode(rLot.x, rLot.y, 130);
@@ -162,7 +168,6 @@ function spawnCommuterVehicle(validSegs) {
     }
   }
 
-  // Incoming highway visitor heading into the city network
   const entrySeg = validSegs.find(s => s.type === 'highway') || validSegs[rndi(0, validSegs.length - 1)];
   const pt = entrySeg.samples[0];
   return {
@@ -314,13 +319,11 @@ export function updateVehiclesSmooth(dt) {
       const arrivedNodeId = v.dist >= seg.length ? seg.endId : seg.startId;
       const node = getNodeById(arrivedNodeId);
 
-      // Exit city cleanly if reaching external highway border
       if (node && (node.isExternal || node.y > WORLD_SIZE - 22)) {
         Game.vehicles.splice(vi, 1);
         continue;
       }
 
-      // Follow A* planned route
       if (v.path) {
         if (v.pathIdx + 1 < v.path.length) {
           if (node && node.isRoundabout) {
@@ -345,7 +348,6 @@ export function updateVehiclesSmooth(dt) {
             continue;
           }
         } else {
-          // Arrived at destination building/lot -> park and despawn cleanly
           Game.vehicles.splice(vi, 1);
           continue;
         }
@@ -373,7 +375,6 @@ export function updateVehiclesSmooth(dt) {
         v.dir = nextSeg.startId === arrivedNodeId ? 1 : -1;
         v.dist = v.dir === 1 ? 0 : nextSeg.length;
       } else {
-        // Dead-end street: park into local building instead of bouncing back and forth endlessly
         Game.vehicles.splice(vi, 1);
       }
     }

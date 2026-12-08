@@ -383,7 +383,7 @@ export function validateRoadCurve(p0, ctrl, p1, roadType) {
     let closeSamples = 0;
     for (let i = 1; i < pts.length - 1; i++) {
       const pt = pts[i];
-      if (Math.hypot(pt.x - p0.x, pt.y - p0.y) < 22 || Math.hypot(pt.x - p1.x, pt.y - p1.y) < 22) continue;
+      if (Math.hypot(pt.x - p0.x, pt.y - p0.y) < 36 || Math.hypot(pt.x - p1.x, pt.y - p1.y) < 36) continue;
 
       for (let k = 0; k < seg.samples.length - 1; k++) {
         const a = seg.samples[k], b = seg.samples[k + 1];

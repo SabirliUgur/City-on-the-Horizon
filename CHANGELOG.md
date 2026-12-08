@@ -2,6 +2,13 @@
 
 
 
+
+## [v0.2.05.0] — 2026-12-08
+### Yeniliklər və Kritik Düzəlişlər
+* **Android Tam Ekran (Sticky Immersive Mode) və Kamera Kəsiyi Dəstəyi:** Oyun açıldıqda bildiriş və naviqasiya çubuğu tam gizlənir, yuxarıdan aşağı çəkdikdə müvəqqəti görünür və sükunətdən sonra avtomatik itir; sol kənar ön kamera dəliyindən təmizləndi.
+* **Simulyasiya Sabitliyi (Grace Period):** Kommunal tutum qısamüddətli aşıldıqda binaların dərhal sökülməsi və əhalinin dalğalanması aradan qaldırıldı.
+* **İti Bucaqlı Yol Budaqlanması:** Mövcud yoldan yeni yol çıxararkən yaranan yanlış üst-üstə düşmə xəbərdarlığı düzəldildi.
+* **Təkmilləşdirilmiş 2.5D Vizual Detallar:** Binalar və ağaclar üçün yerə düşən kölgələr, ikiyamaclı ev damları, şüşə göydələnlər, piyada zolaqları və xəritə üzərindən süzülən bulud kölgələri əlavə edildi.
 ## [v0.2.04.0] — 2026-12-08
 ### Yeniliklər və Düzəlişlər
 * **Relyef Yüksəklik Sistemi və Qravitasiya Əsaslı Çay Axını:** Şimal dağətəyindən (+14m..+32m) cənub düzənliyinə (+1m) doğru alçalan 3D relyef modeli, izohips xətləri və yamac meyilliliyi ilə axan çay fizikası (⛰️ Relyef rejimi) əlavə edildi.

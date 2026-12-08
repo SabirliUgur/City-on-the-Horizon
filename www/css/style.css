@@ -102,7 +102,7 @@ html, body {
   top: 0;
   left: 0;
   right: 0;
-  padding: calc(env(safe-area-inset-top, 0px) + 5px) max(12px, env(safe-area-inset-right, 12px)) 5px max(12px, env(safe-area-inset-left, 12px));
+  padding: calc(env(safe-area-inset-top, 0px) + 5px) max(22px, env(safe-area-inset-right, 22px)) 5px max(42px, env(safe-area-inset-left, 42px));
   display: flex;
   flex-wrap: nowrap;
   gap: 8px;
@@ -188,7 +188,7 @@ html, body {
 #rightHud {
   position: absolute;
   top: calc(env(safe-area-inset-top, 0px) + 46px);
-  right: max(10px, env(safe-area-inset-right, 10px));
+  right: max(22px, env(safe-area-inset-right, 22px));
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -259,7 +259,7 @@ html, body {
 #leftControls {
   position: absolute;
   top: calc(env(safe-area-inset-top, 0px) + 46px);
-  left: max(10px, env(safe-area-inset-left, 10px));
+  left: max(42px, env(safe-area-inset-left, 42px));
   display: flex;
   flex-direction: column;
   gap: 5px;

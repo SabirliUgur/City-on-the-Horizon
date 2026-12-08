@@ -3,8 +3,8 @@ import {
   ROAD_SPECS
 } from '../core/config.js';
 import {
-  Game, clamp, lerp, riverCenterX, getRiverHalfWidthAt, getRiverFlowSpeedAt,
-  getElevationAt, getConnectedSegments, getPollutionAt, getLandValueAt
+  Game, clamp, lerp, riverCenterX, getElevationAt,
+  getConnectedSegments, getPollutionAt, getLandValueAt
 } from '../core/state.js';
 import {
   worldToScreen, getWorldDepth, getOrientedCornersScreen
@@ -20,9 +20,19 @@ function drawPoly(ctx, pts, fill, stroke, lineWidth = 1) {
   if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke(); }
 }
 
-function drawOrientedBox(ctx, wx, wy, w, d, angle, h, colorTop, colorLeft, colorRight, windows = false, elev = null) {
+function drawGroundShadow(ctx, wx, wy, w, d, angle, baseElev) {
+  if (Game.undergroundMode) return;
+  const shadowPts = getOrientedCornersScreen(wx + 4, wy + 5, w * 1.04, d * 1.04, angle, baseElev);
+  drawPoly(ctx, shadowPts, 'rgba(6, 12, 18, 0.28)');
+}
+
+function drawOrientedBox(ctx, wx, wy, w, d, angle, h, colorTop, colorLeft, colorRight, styleOpts = {}, elev = null) {
   const z = Game.camera.zoom;
   const baseElev = elev !== null ? elev : getElevationAt(wx, wy);
+  if (styleOpts.shadow !== false) {
+    drawGroundShadow(ctx, wx, wy, w, d, angle, baseElev);
+  }
+
   const basePts = getOrientedCornersScreen(wx, wy, w, d, angle, baseElev);
   const topPts = basePts.map(p => ({ x: p.x, y: p.y - h * z }));
   const centerScr = worldToScreen(wx, wy, baseElev);
@@ -49,29 +59,54 @@ function drawOrientedBox(ctx, wx, wy, w, d, angle, h, colorTop, colorLeft, color
     ctx.fillStyle = isLeftish ? colorLeft : colorRight;
     ctx.fill();
 
-    if (windows && h >= 16 && z >= 0.45) {
-      const rows = Math.floor(h / 9);
-      ctx.fillStyle = 'rgba(254, 240, 138, 0.8)';
+    if (styleOpts.windows && h >= 15 && z >= 0.45) {
+      const rows = Math.floor(h / 8.5);
+      ctx.fillStyle = styleOpts.glassTower ? 'rgba(186, 230, 253, 0.72)' : 'rgba(254, 240, 138, 0.85)';
       const winSize = Math.max(1.5, 2.2 * z);
       for (let r = 0; r < rows; r++) {
         const ty = (r + 0.5) / rows;
-        for (let c = 0; c < 2; c++) {
-          const tx = (c + 1) / 3;
+        for (let c = 0; c < 3; c++) {
+          const tx = (c + 1) / 4;
           const bx = lerp(basePts[e.i].x, basePts[e.j].x, tx);
           const by = lerp(basePts[e.i].y, basePts[e.j].y, tx);
-          const wy2 = by - h * z * (0.18 + ty * 0.68);
-          ctx.fillRect(bx - winSize * 0.5, wy2, winSize, winSize * 1.2);
+          const wy2 = by - h * z * (0.16 + ty * 0.72);
+          ctx.fillRect(bx - winSize * 0.5, wy2, winSize, winSize * 1.15);
         }
       }
     }
   }
 
-  drawPoly(ctx, topPts, colorTop, 'rgba(255,255,255,0.14)', Math.max(0.5, 0.8 * z));
+  // Roof variations (Gabled house roof, tiered skyscraper crown, or flat roof)
+  if (styleOpts.pitchedRoof) {
+    const ridgeA = { x: (topPts[0].x + topPts[3].x) * 0.5, y: (topPts[0].y + topPts[3].y) * 0.5 - 6.5 * z };
+    const ridgeB = { x: (topPts[1].x + topPts[2].x) * 0.5, y: (topPts[1].y + topPts[2].y) * 0.5 - 6.5 * z };
+    drawPoly(ctx, [topPts[0], topPts[1], ridgeB, ridgeA], colorTop);
+    drawPoly(ctx, [topPts[3], topPts[2], ridgeB, ridgeA], colorLeft);
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = Math.max(0.8, 1.1 * z);
+    ctx.beginPath(); ctx.moveTo(ridgeA.x, ridgeA.y); ctx.lineTo(ridgeB.x, ridgeB.y); ctx.stroke();
+  } else {
+    drawPoly(ctx, topPts, colorTop, 'rgba(255,255,255,0.18)', Math.max(0.5, 0.8 * z));
+    if (styleOpts.spire) {
+      const roofMidY = (topPts[0].y + topPts[2].y) * 0.5;
+      const roofMidX = (topPts[0].x + topPts[2].x) * 0.5;
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = Math.max(1.2, 1.6 * z);
+      ctx.beginPath(); ctx.moveTo(roofMidX, roofMidY); ctx.lineTo(roofMidX, roofMidY - 12 * z); ctx.stroke();
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath(); ctx.arc(roofMidX, roofMidY - 12.5 * z, 1.6 * z, 0, Math.PI * 2); ctx.fill();
+    }
+  }
 }
 
 function drawTreeAt(ctx, wx, wy, r, variant) {
   const z = Game.camera.zoom;
   const scr = worldToScreen(wx, wy);
+  ctx.fillStyle = 'rgba(6, 12, 18, 0.24)';
+  ctx.beginPath();
+  ctx.ellipse(scr.x + 2.5 * z, scr.y + 1 * z, r * 0.9 * z, r * 0.45 * z, 0, 0, Math.PI * 2);
+  ctx.fill();
+
   ctx.fillStyle = '#5a3a1e';
   ctx.fillRect(scr.x - 1.1 * z, scr.y - 4.5 * z, 2.2 * z, 6.5 * z);
   const rad = r * z;
@@ -79,7 +114,7 @@ function drawTreeAt(ctx, wx, wy, r, variant) {
   ctx.beginPath();
   ctx.arc(scr.x, scr.y - 6 * z - rad * 0.55, rad, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,0.16)';
+  ctx.fillStyle = 'rgba(255,255,255,0.18)';
   ctx.beginPath();
   ctx.arc(scr.x - rad * 0.3, scr.y - 7 * z - rad * 0.65, rad * 0.45, 0, Math.PI * 2);
   ctx.fill();
@@ -105,7 +140,6 @@ function drawSegmentFlat(ctx, seg) {
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // 1. Bridge Piers & Elevated Deck
   if (seg.isBridge) {
     for (let i = 2; i < seg.samples.length - 2; i += 4) {
       const sp = seg.samples[i];
@@ -121,7 +155,6 @@ function drawSegmentFlat(ctx, seg) {
     ctx.stroke();
   }
 
-  // 2. Green Sidewalk / Boulevard
   if (spec.trees && !seg.isBridge) {
     trace();
     ctx.strokeStyle = '#2d7a47';
@@ -129,14 +162,12 @@ function drawSegmentFlat(ctx, seg) {
     ctx.stroke();
   }
 
-  // 3. Asphalt Surface
   const asphaltW = spec.trees ? spec.width * 0.68 : spec.width;
   trace();
   ctx.strokeStyle = seg.type === 'highway' ? '#181d28' : (spec.lanes === 4 ? '#222733' : '#333946');
   ctx.lineWidth = asphaltW * pxScale;
   ctx.stroke();
 
-  // 4. Center Lane Markings
   trace();
   ctx.strokeStyle = seg.type === 'highway' || spec.lanes === 4
     ? 'rgba(250, 204, 21, 0.24)'
@@ -146,7 +177,6 @@ function drawSegmentFlat(ctx, seg) {
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // 5. One-way Chevrons
   if (spec.oneWay && seg.length > 35) {
     ctx.strokeStyle = 'rgba(56, 189, 248, 0.44)';
     ctx.lineWidth = Math.max(1.4, 1.8 * z);
@@ -167,7 +197,6 @@ function drawSegmentFlat(ctx, seg) {
     }
   }
 
-  // 6. Traffic Overlay
   if (Game.overlay === 'traffic') {
     trace();
     const col = seg.traffic < 0.3 ? 'rgba(74, 222, 128, 0.55)'
@@ -207,6 +236,17 @@ function drawJunctionPads(ctx) {
     ctx.beginPath();
     ctx.ellipse(scr.x, scr.y, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    // Subtle crosswalk ring at major intersections
+    if (z > 0.65) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.lineWidth = Math.max(1.2, 2 * z);
+      ctx.setLineDash([3 * z, 4 * z]);
+      ctx.beginPath();
+      ctx.ellipse(scr.x, scr.y, rx * 1.15, ry * 1.15, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
   }
 }
 
@@ -280,7 +320,7 @@ export function render() {
 
   ctx.clearRect(0, 0, W, H);
 
-  // 1. EXTENDED HORIZON TERRAIN (Eliminates black void outside playable city border)
+  // 1. EXTENDED HORIZON TERRAIN
   const EXT = 1400;
   const outerCorners = [
     worldToScreen(-EXT, -EXT, 18),
@@ -290,7 +330,6 @@ export function render() {
   ];
   drawPoly(ctx, outerCorners, ug ? '#08101c' : '#19542c');
 
-  // Playable City Territory Plate
   const worldCorners = [
     worldToScreen(0, 0),
     worldToScreen(WORLD_SIZE, 0),
@@ -299,7 +338,7 @@ export function render() {
   ];
   drawPoly(ctx, worldCorners, ug ? '#0c1624' : '#23753d');
 
-  // Topographic Elevation Shading & Contour Lines (Izohipslər)
+  // Topographic Elevation Shading & Contour Lines
   const step = 120;
   for (let y = -240; y < WORLD_SIZE + 240; y += step) {
     for (let x = -240; x < WORLD_SIZE + 240; x += step) {
@@ -325,7 +364,6 @@ export function render() {
     }
   }
 
-  // Playable City Border Frame (Dashed Skyline Boundary)
   drawPoly(
     ctx,
     worldCorners,
@@ -334,7 +372,6 @@ export function render() {
     1.8
   );
 
-  // External Highway extension beyond southern border
   const hx = WORLD_SIZE * 0.68;
   const hStart = worldToScreen(hx, WORLD_SIZE - 12);
   const hEnd = worldToScreen(hx, WORLD_SIZE + EXT);
@@ -342,13 +379,12 @@ export function render() {
   ctx.lineWidth = 38 * UNIT_SCALE * z * 0.707;
   ctx.beginPath(); ctx.moveTo(hStart.x, hStart.y); ctx.lineTo(hEnd.x, hEnd.y); ctx.stroke();
 
-  // 2. GRAVITY-DRIVEN FLOWING RIVER (North Highlands -> South Lowlands)
+  // 2. GRAVITY-DRIVEN FLOWING RIVER
   const riverScale = UNIT_SCALE * z * 0.70710678;
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Sandy riverbanks
   ctx.beginPath();
   for (let y = -EXT; y <= WORLD_SIZE + EXT; y += 30) {
     const p = worldToScreen(riverCenterX(y), y);
@@ -359,12 +395,10 @@ export function render() {
   ctx.lineWidth = 148 * riverScale;
   ctx.stroke();
 
-  // Deep water channel (widening downstream)
   ctx.strokeStyle = ug ? '#0b2240' : '#1d4ed8';
   ctx.lineWidth = 102 * riverScale;
   ctx.stroke();
 
-  // Animated downstream current lines (North -> South)
   if (!ug && z > 0.42) {
     ctx.strokeStyle = 'rgba(147, 197, 253, 0.28)';
     ctx.lineWidth = Math.max(1.2, 2.1 * z);
@@ -438,7 +472,6 @@ export function render() {
   }
   ctx.restore();
 
-  // Show pinpoint node connection dots when road tool is active
   if (Game.selectedTool && Game.selectedTool.roadType) {
     for (const n of Game.nodes) {
       const scr = worldToScreen(n.x, n.y);
@@ -502,7 +535,6 @@ export function render() {
     for (const v of Game.vehicles) {
       const seg = Game.segments.find(s => s.id === v.segId);
       const spec = seg ? (ROAD_SPECS[seg.type] || ROAD_SPECS.road_local) : ROAD_SPECS.road_local;
-      // Multi-lane right-hand offset (inner vs outer lane on 4-lane avenues)
       let laneOff = 0;
       if (!v.orbitNodeId) {
         laneOff = spec.lanes === 4
@@ -529,15 +561,28 @@ export function render() {
       const l = item.l;
       let h = 2;
       if (l.level > 0) {
-        const heights = { R: [0, 14, 27, 44], C: [0, 16, 32, 52], I: [0, 12, 20, 29] };
+        const heights = { R: [0, 14, 28, 48], C: [0, 17, 34, 56], I: [0, 13, 21, 30] };
         const palettes = {
-          R: [['#86efac', '#22c55e', '#16a34a'], ['#6ee7b7', '#10b981', '#059669'], ['#bbf7d0', '#4ade80', '#15803d']],
-          C: [['#93c5fd', '#3b82f6', '#2563eb'], ['#7dd3fc', '#0ea5e9', '#0284c7'], ['#bae6fd', '#38bdf8', '#0369a1']],
-          I: [['#fde68a', '#eab308', '#ca8a04'], ['#fcd34d', '#f59e0b', '#d97706'], ['#fef08a', '#facc15', '#a16207']]
+          R: [['#f8fafc', '#22c55e', '#15803d'], ['#6ee7b7', '#10b981', '#047857'], ['#bbf7d0', '#4ade80', '#166534']],
+          C: [['#93c5fd', '#3b82f6', '#1d4ed8'], ['#7dd3fc', '#0ea5e9', '#0369a1'], ['#bae6fd', '#38bdf8', '#075985']],
+          I: [['#fde68a', '#eab308', '#a16207'], ['#fcd34d', '#f59e0b', '#b45309'], ['#fef08a', '#facc15', '#854d0e']]
         };
         h = heights[l.zone][l.level] || 14;
         const pal = palettes[l.zone][clamp(l.level - 1, 0, 2)];
-        drawOrientedBox(ctx, l.x, l.y, l.w * 0.76, l.d * 0.76, l.angle, h, pal[0], pal[1], pal[2], l.zone !== 'I' && l.level >= 2);
+        const styleOpts = {
+          windows: l.zone !== 'I' && l.level >= 2,
+          pitchedRoof: l.zone === 'R' && l.level === 1,
+          glassTower: l.zone === 'C' && l.level >= 2,
+          spire: (l.zone === 'C' || l.zone === 'R') && l.level === 3
+        };
+        drawOrientedBox(ctx, l.x, l.y, l.w * 0.76, l.d * 0.76, l.angle, h, pal[0], pal[1], pal[2], styleOpts);
+
+        // Industrial smokestack
+        if (l.zone === 'I') {
+          const scr = worldToScreen(l.x, l.y);
+          ctx.fillStyle = '#475569';
+          ctx.fillRect(scr.x + 3 * z, scr.y - (h + 9) * z, 3 * z, 10 * z);
+        }
       }
 
       if (!ug) {
@@ -564,21 +609,21 @@ export function render() {
           ctx.stroke();
         }
       } else if (b.type === 'power_coal') {
-        drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#78716c', '#57534e', '#44403c', false);
+        drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#78716c', '#57534e', '#44403c', {});
         ctx.fillStyle = '#dc2626';
         ctx.fillRect(scr.x - 6 * z, scr.y - 36 * z, 4 * z, 14 * z);
         ctx.fillRect(scr.x + 4 * z, scr.y - 36 * z, 4 * z, 14 * z);
       } else if (b.type === 'water_pump') {
-        drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#60a5fa', '#2563eb', '#1e40af', false);
+        drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#60a5fa', '#2563eb', '#1e40af', {});
       } else if (b.type === 'sewage_plant') {
-        drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#34d399', '#059669', '#065f46', false);
+        drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#34d399', '#059669', '#065f46', {});
       } else if (b.type === 'park') {
         const pts = getOrientedCornersScreen(b.x, b.y, b.w, b.d, b.angle);
         drawPoly(ctx, pts, 'rgba(74, 222, 128, 0.42)', 'rgba(134, 239, 172, 0.7)', 1.2);
         drawTreeAt(ctx, b.x - 8, b.y - 5, 5.5, 0.3);
         drawTreeAt(ctx, b.x + 8, b.y + 4, 6.2, 0.8);
       } else if (b.type === 'school') {
-        drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#fbbf24', '#d97706', '#b45309', true);
+        drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#fbbf24', '#d97706', '#b45309', { windows: true });
         if (!ug) {
           const alerts = [];
           if (!b.powered) alerts.push('⚡');
@@ -587,7 +632,7 @@ export function render() {
           if (alerts.length > 0) drawStatusBadge(ctx, b.x, b.y, b.h, alerts);
         }
       } else if (b.type === 'bus_stop') {
-        drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#facc15', '#3b82f6', '#1d4ed8', false);
+        drawOrientedBox(ctx, b.x, b.y, b.w, b.d, b.angle, b.h, '#facc15', '#3b82f6', '#1d4ed8', {});
       }
     } else if (item.kind === 'vehicle') {
       ctx.globalAlpha = 1.0;
@@ -603,7 +648,7 @@ export function render() {
         isBus ? '#38bdf8' : item.v.color,
         isBus ? '#0284c7' : item.v.color,
         '#1e293b',
-        false,
+        { shadow: false },
         item.v.elev || getElevationAt(item.rx, item.ry)
       );
       ctx.globalAlpha = ug ? 0.24 : 1.0;
@@ -611,7 +656,22 @@ export function render() {
   }
   ctx.restore();
 
-  // 8. LIVE BLUEPRINT PREVIEWS
+  // 8. AMBIENT DRIFTING CLOUD SHADOWS (Atmosphere & Depth)
+  if (!ug) {
+    ctx.save();
+    for (let i = 0; i < 3; i++) {
+      const cx = ((Game.animTime * 14 + i * 520) % (WORLD_SIZE + 600)) - 300;
+      const cy = 220 + i * 380;
+      const cScr = worldToScreen(cx, cy);
+      ctx.fillStyle = 'rgba(7, 13, 24, 0.14)';
+      ctx.beginPath();
+      ctx.ellipse(cScr.x, cScr.y, 170 * z, 95 * z * cam.pitch, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // 9. LIVE BLUEPRINT PREVIEWS
   ctx.save();
   ctx.globalAlpha = 1.0;
 
