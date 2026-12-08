@@ -1,5 +1,9 @@
 # 📋 Versiya Tarixçəsi (Changelog)
 
+## [v0.2.09.1] — 2026-12-09
+### Düzəlişlər
+* **95% Açılış Xətası Həll Edildi:** `index.html` faylında çatışmayan `controlGuideList` elementi bərpa edildi və `controls.js` üçün `null` qoruması əlavə olundu.
+
 ## [v0.2.09.0] — 2026-12-09
 ### Düzəlişlər və Yeniliklər
 * **95% Yüklənmə Donması Həll Edildi:** `hud.js` və `renderer.js` modulları təmizləndi, silinmiş düymə istinadları aradan qaldırıldı.

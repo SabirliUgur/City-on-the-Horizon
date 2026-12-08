@@ -34,6 +34,7 @@ export function applyDeviceMode(mode, notify = false) {
   if (!isPc) lockLandscapeOrientation();
 
   const guide = document.getElementById('controlGuideList');
+  if (!guide) return;
   if (isPc) {
     guide.innerHTML = `
       <li><span>Xəritədə irəli / geri / sol / sağ</span><span class="kbd">W A S D / Oxlar</span></li>
