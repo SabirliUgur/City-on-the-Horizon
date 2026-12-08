@@ -18,14 +18,14 @@ export const Game = {
   keysPressed: new Set(),
 
   nextId: 1,
-  nodes: [],      // { id, x, y, isRoundabout }
+  nodes: [],      // { id, x, y, isRoundabout, isExternal }
   segments: [],   // { id, startId, endId, ctrlX, ctrlY, type, traffic, samples, length, isBridge }
   lots: [],       // { id, segId, side, idx, x, y, angle, w, d, zone, level, powered, watered, sewaged, variant }
   buildings: [],  // { id, type, x, y, angle, w, d, h, powered, watered, sewaged }
   trees: [],      // { x, y, r, variant }
   utilNodes: [],  // { id, x, y }
   utilEdges: [],  // { id, aId, bId, kind: 'pipe'|'cable', active }
-  busStops: [],   // { buildingId, nodeId, x, y }
+  busStops: [],
   vehicles: [],
 
   tick: 0,
@@ -61,7 +61,7 @@ export const Game = {
   overlay: null,
   undergroundMode: false,
 
-  draftRoad: null, // { points, hover, validation: { ok, reason, cost, length, isBridge } }
+  draftRoad: null,
   draftUtil: null,
   isPanning: false,
   isRotating: false,
@@ -82,7 +82,7 @@ export const Game = {
   pinchCamStartPitch: DEFAULT_PITCH,
   pinchMidWorld: null,
 
-  saveKey: 'cityOnHorizon_v2_3_graph',
+  saveKey: 'cityOnHorizon_v2_4_topo',
 
   hooks: {
     updateHUD: () => {},
@@ -105,6 +105,10 @@ export function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 export function lerp(a, b, t) { return a + (b - a) * t; }
 export function rnd(a, b) { return a + Math.random() * (b - a); }
 export function rndi(a, b) { return Math.floor(rnd(a, b + 1)); }
+function smoothstep(e0, e1, x) {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
 
 export function fmtMoney(n) {
   const abs = Math.abs(n);
@@ -116,8 +120,28 @@ export function inWorldBounds(x, y, margin = WORLD_MARGIN) {
   return x >= margin && y >= margin && x <= WORLD_SIZE - margin && y <= WORLD_SIZE - margin;
 }
 
+// --- HYDROLOGICAL & TOPOGRAPHICAL ENGINE ---
+// River flows from Northern Highlands (y < 0, +16m) down to Southern Delta (y > 1440, +1m)
 export function riverCenterX(y) {
   return WORLD_SIZE * 0.34 + Math.sin(y * 0.008) * 110 + Math.cos(y * 0.0035) * 75;
+}
+
+// River widens as it descends from narrow highland gorge (38m) to wide lowland plain (64m)
+export function getRiverHalfWidthAt(y) {
+  const t = clamp(y / WORLD_SIZE, 0, 1);
+  return lerp(38, 64, t) + Math.sin(y * 0.015) * 6;
+}
+
+export function getRiverWaterLevelAt(y) {
+  const t = clamp(y / WORLD_SIZE, -0.5, 1.5);
+  return 13.5 * (1 - t) + 1.5;
+}
+
+// Hydrological flow velocity (m/s) driven by slope & channel narrowing
+export function getRiverFlowSpeedAt(y) {
+  const hw = getRiverHalfWidthAt(y);
+  const slopeFactor = 1.25 - 0.45 * clamp(y / WORLD_SIZE, 0, 1);
+  return +(slopeFactor * (52 / hw) * 2.4).toFixed(1);
 }
 
 export function getRiverDist(x, y) {
@@ -125,12 +149,37 @@ export function getRiverDist(x, y) {
 }
 
 export function isWaterAt(x, y) {
-  return getRiverDist(x, y) < 52;
+  return getRiverDist(x, y) < getRiverHalfWidthAt(y);
 }
 
 export function isSandAt(x, y) {
   const d = getRiverDist(x, y);
-  return d >= 52 && d < 78;
+  const hw = getRiverHalfWidthAt(y);
+  return d >= hw && d < hw + 24;
+}
+
+// Continuous 2.5D Terrain Heightfield (meters above sea level)
+export function getElevationAt(x, y) {
+  const waterLvl = getRiverWaterLevelAt(y);
+  const d = getRiverDist(x, y);
+  const hw = getRiverHalfWidthAt(y);
+
+  if (d <= hw) {
+    return waterLvl;
+  }
+
+  // Valley banks rise smoothly away from river channel
+  const valleyRise = smoothstep(hw, hw + 280, d) * 12;
+
+  // Regional hills: Northern highlands + Eastern ridge + gentle rolling hills
+  const northHighland = smoothstep(520, -250, y) * 14;
+  const eastRidge = smoothstep(880, 1450, x) * 11;
+  const westHills = smoothstep(320, -250, x) * 9;
+  const undulation = (Math.sin(x * 0.0065) * Math.cos(y * 0.0065) + 1) * 3.2
+                   + (Math.sin((x + y) * 0.012) + 1) * 1.4;
+
+  const bankBlend = smoothstep(hw, hw + 55, d);
+  return waterLvl + bankBlend * (valleyRise + northHighland + eastRidge + westHills + undulation);
 }
 
 export function distPointToSegment(px, py, ax, ay, bx, by) {
@@ -147,7 +196,7 @@ export function lineLineIntersection(ax, ay, bx, by, cx, cy, dx, dy) {
   if (Math.abs(denom) < 1e-6) return null;
   const t = ((ax - cx) * (cy - dy) - (ay - cy) * (cx - dx)) / denom;
   const u = -((ax - bx) * (ay - cy) - (ay - by) * (ax - cx)) / denom;
-  if (t > 0.02 && t < 0.98 && u > 0.02 && u < 0.98) {
+  if (t >= 0.01 && t <= 0.99 && u >= 0.01 && u <= 0.99) {
     return {
       x: ax + t * (bx - ax),
       y: ay + t * (by - ay),
@@ -214,7 +263,12 @@ export function getPollutionAt(x, y) {
 export function getLandValueAt(x, y) {
   let v = 50;
   const rDist = getRiverDist(x, y);
-  if (rDist >= 60 && rDist < 180) v += 14 * (1 - (rDist - 60) / 120);
+  const hw = getRiverHalfWidthAt(y);
+  if (rDist >= hw + 10 && rDist < hw + 130) v += 14 * (1 - (rDist - hw - 10) / 120);
+
+  // Scenic elevation bonus
+  const elev = getElevationAt(x, y);
+  if (elev > 16) v += Math.min(12, (elev - 16) * 0.7);
 
   for (const b of Game.buildings) {
     if (b.type === 'park') {
@@ -239,7 +293,7 @@ export function getLandValueAt(x, y) {
 
 export function serializeCity() {
   return JSON.stringify({
-    v: 5,
+    v: 6,
     nextId: Game.nextId,
     tick: Game.tick,
     money: Game.money,
@@ -260,7 +314,7 @@ export function serializeCity() {
 
 export function deserializeCity(raw) {
   const data = JSON.parse(raw);
-  if (!data || ![4, 5].includes(data.v) || !Array.isArray(data.nodes)) {
+  if (!data || ![4, 5, 6].includes(data.v) || !Array.isArray(data.nodes)) {
     throw new Error('Yanlış vektor yaddaş formatı');
   }
   Game.nextId = data.nextId || 100;
@@ -300,7 +354,9 @@ export function saveGame(silent = false) {
 
 export function loadGame() {
   try {
-    const raw = localStorage.getItem(Game.saveKey) || localStorage.getItem('cityOnHorizon_v2_2_vector');
+    const raw = localStorage.getItem(Game.saveKey) ||
+                localStorage.getItem('cityOnHorizon_v2_3_graph') ||
+                localStorage.getItem('cityOnHorizon_v2_2_vector');
     if (!raw) return false;
     deserializeCity(raw);
     return true;

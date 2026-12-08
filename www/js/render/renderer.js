@@ -3,11 +3,11 @@ import {
   ROAD_SPECS
 } from '../core/config.js';
 import {
-  Game, clamp, lerp, riverCenterX, getConnectedSegments,
-  getPollutionAt, getLandValueAt
+  Game, clamp, lerp, riverCenterX, getRiverHalfWidthAt, getRiverFlowSpeedAt,
+  getElevationAt, getConnectedSegments, getPollutionAt, getLandValueAt
 } from '../core/state.js';
 import {
-  worldToIso, worldToScreen, getWorldDepth, getOrientedCornersScreen
+  worldToScreen, getWorldDepth, getOrientedCornersScreen
 } from './camera.js';
 import { evalQuadBezier } from '../world/roads.js';
 
@@ -20,12 +20,12 @@ function drawPoly(ctx, pts, fill, stroke, lineWidth = 1) {
   if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke(); }
 }
 
-function drawOrientedBox(ctx, wx, wy, w, d, angle, h, colorTop, colorLeft, colorRight, windows = false, elev = 0) {
+function drawOrientedBox(ctx, wx, wy, w, d, angle, h, colorTop, colorLeft, colorRight, windows = false, elev = null) {
   const z = Game.camera.zoom;
-  const elevPx = elev * z;
-  const basePts = getOrientedCornersScreen(wx, wy, w, d, angle).map(p => ({ x: p.x, y: p.y - elevPx }));
+  const baseElev = elev !== null ? elev : getElevationAt(wx, wy);
+  const basePts = getOrientedCornersScreen(wx, wy, w, d, angle, baseElev);
   const topPts = basePts.map(p => ({ x: p.x, y: p.y - h * z }));
-  const centerScr = worldToScreen(wx, wy);
+  const centerScr = worldToScreen(wx, wy, baseElev);
 
   const edges = [0, 1, 2, 3].map(i => {
     const j = (i + 1) % 4;
@@ -91,14 +91,13 @@ function drawSegmentFlat(ctx, seg) {
   const spec = ROAD_SPECS[seg.type] || ROAD_SPECS.road_local;
   const pxScale = UNIT_SCALE * z * 0.70710678;
 
-  const trace = (elevScale = 1) => {
+  const trace = () => {
     ctx.beginPath();
     for (let i = 0; i < seg.samples.length; i++) {
       const sp = seg.samples[i];
-      const p = worldToScreen(sp.x, sp.y);
-      const ey = (sp.elev || 0) * z * elevScale;
-      if (i === 0) ctx.moveTo(p.x, p.y - ey);
-      else ctx.lineTo(p.x, p.y - ey);
+      const p = worldToScreen(sp.x, sp.y, sp.elev);
+      if (i === 0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
     }
   };
 
@@ -106,17 +105,17 @@ function drawSegmentFlat(ctx, seg) {
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // 1. Bridge Concrete Piers & Deck Elevation
+  // 1. Bridge Piers & Elevated Deck
   if (seg.isBridge) {
     for (let i = 2; i < seg.samples.length - 2; i += 4) {
       const sp = seg.samples[i];
-      if ((sp.elev || 0) > 2) {
-        const p = worldToScreen(sp.x, sp.y);
-        ctx.fillStyle = '#475569';
-        ctx.fillRect(p.x - 2.5 * z, p.y - sp.elev * z, 5 * z, (sp.elev + 5) * z);
-      }
+      const pDeck = worldToScreen(sp.x, sp.y, sp.elev);
+      const pWater = worldToScreen(sp.x, sp.y);
+      const pierH = Math.max(4, pWater.y - pDeck.y);
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(pDeck.x - 2.5 * z, pDeck.y, 5 * z, pierH);
     }
-    trace(1);
+    trace();
     ctx.strokeStyle = '#64748b';
     ctx.lineWidth = (spec.width + 6) * pxScale;
     ctx.stroke();
@@ -124,7 +123,7 @@ function drawSegmentFlat(ctx, seg) {
 
   // 2. Green Sidewalk / Boulevard
   if (spec.trees && !seg.isBridge) {
-    trace(1);
+    trace();
     ctx.strokeStyle = '#2d7a47';
     ctx.lineWidth = spec.width * pxScale;
     ctx.stroke();
@@ -132,13 +131,13 @@ function drawSegmentFlat(ctx, seg) {
 
   // 3. Asphalt Surface
   const asphaltW = spec.trees ? spec.width * 0.68 : spec.width;
-  trace(1);
+  trace();
   ctx.strokeStyle = seg.type === 'highway' ? '#181d28' : (spec.lanes === 4 ? '#222733' : '#333946');
   ctx.lineWidth = asphaltW * pxScale;
   ctx.stroke();
 
-  // 4. Center Lane Markings (Continuous on same-type roads)
-  trace(1);
+  // 4. Center Lane Markings
+  trace();
   ctx.strokeStyle = seg.type === 'highway' || spec.lanes === 4
     ? 'rgba(250, 204, 21, 0.24)'
     : 'rgba(255, 255, 255, 0.16)';
@@ -147,17 +146,17 @@ function drawSegmentFlat(ctx, seg) {
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // 5. One-way Directional Chevrons
+  // 5. One-way Chevrons
   if (spec.oneWay && seg.length > 35) {
     ctx.strokeStyle = 'rgba(56, 189, 248, 0.44)';
     ctx.lineWidth = Math.max(1.4, 1.8 * z);
     for (let i = 1; i < seg.samples.length - 1; i += 3) {
       const sp = seg.samples[i];
       const cosA = Math.cos(sp.angle), sinA = Math.sin(sp.angle);
-      const tip = worldToScreen(sp.x + cosA * 6, sp.y + sinA * 6);
-      const back = worldToScreen(sp.x - cosA * 6, sp.y - sinA * 6);
-      const left = worldToScreen(sp.x - sinA * 4, sp.y + cosA * 4);
-      const right = worldToScreen(sp.x + sinA * 4, sp.y - cosA * 4);
+      const tip = worldToScreen(sp.x + cosA * 6, sp.y + sinA * 6, sp.elev);
+      const back = worldToScreen(sp.x - cosA * 6, sp.y - sinA * 6, sp.elev);
+      const left = worldToScreen(sp.x - sinA * 4, sp.y + cosA * 4, sp.elev);
+      const right = worldToScreen(sp.x + sinA * 4, sp.y - cosA * 4, sp.elev);
       ctx.beginPath();
       ctx.moveTo(back.x, back.y);
       ctx.lineTo(tip.x, tip.y);
@@ -170,7 +169,7 @@ function drawSegmentFlat(ctx, seg) {
 
   // 6. Traffic Overlay
   if (Game.overlay === 'traffic') {
-    trace(1);
+    trace();
     const col = seg.traffic < 0.3 ? 'rgba(74, 222, 128, 0.55)'
       : seg.traffic < 0.7 ? 'rgba(250, 204, 21, 0.65)'
       : 'rgba(239, 68, 68, 0.78)';
@@ -182,7 +181,6 @@ function drawSegmentFlat(ctx, seg) {
   ctx.restore();
 }
 
-// Clean Junction Pads at 3+ way intersections so centerlines stop cleanly before entering intersection
 function drawJunctionPads(ctx) {
   const z = Game.camera.zoom;
   const pxScale = UNIT_SCALE * z * 0.70710678;
@@ -251,7 +249,7 @@ function drawRoundaboutFlat(ctx, node) {
 
 function drawStatusBadge(ctx, wx, wy, height, icons) {
   const z = Game.camera.zoom;
-  if (!icons.length || z < 0.48) return;
+  if (!icons.length || z < 0.45) return;
   const scr = worldToScreen(wx, wy);
   const text = icons.join('');
   ctx.font = `bold ${Math.round(10 * z)}px sans-serif`;
@@ -259,9 +257,9 @@ function drawStatusBadge(ctx, wx, wy, height, icons) {
   const h = 15 * z;
   const by = scr.y - (height + 16) * z + Math.sin(Game.animTime * 4) * 2 * z;
 
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-  ctx.strokeStyle = 'rgba(248, 113, 113, 0.85)';
-  ctx.lineWidth = 1;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+  ctx.strokeStyle = 'rgba(248, 113, 113, 0.9)';
+  ctx.lineWidth = 1.1;
   ctx.beginPath();
   ctx.roundRect(scr.x - w * 0.5, by - h * 0.5, w, h, 4 * z);
   ctx.fill();
@@ -278,70 +276,106 @@ export function render() {
   const W = Game.width, H = Game.height;
   const z = Game.camera.zoom;
   const ug = Game.undergroundMode;
+  const cam = Game.camera;
 
   ctx.clearRect(0, 0, W, H);
 
-  // 1. CONTINUOUS TERRAIN PLATE
+  // 1. EXTENDED HORIZON TERRAIN (Eliminates black void outside playable city border)
+  const EXT = 1400;
+  const outerCorners = [
+    worldToScreen(-EXT, -EXT, 18),
+    worldToScreen(WORLD_SIZE + EXT, -EXT, 22),
+    worldToScreen(WORLD_SIZE + EXT, WORLD_SIZE + EXT, 4),
+    worldToScreen(-EXT, WORLD_SIZE + EXT, 6)
+  ];
+  drawPoly(ctx, outerCorners, ug ? '#08101c' : '#19542c');
+
+  // Playable City Territory Plate
   const worldCorners = [
     worldToScreen(0, 0),
     worldToScreen(WORLD_SIZE, 0),
     worldToScreen(WORLD_SIZE, WORLD_SIZE),
     worldToScreen(0, WORLD_SIZE)
   ];
+  drawPoly(ctx, worldCorners, ug ? '#0c1624' : '#23753d');
+
+  // Topographic Elevation Shading & Contour Lines (Izohipslər)
+  const step = 120;
+  for (let y = -240; y < WORLD_SIZE + 240; y += step) {
+    for (let x = -240; x < WORLD_SIZE + 240; x += step) {
+      const h = getElevationAt(x + step * 0.5, y + step * 0.5);
+      const pts = [
+        worldToScreen(x, y),
+        worldToScreen(x + step, y),
+        worldToScreen(x + step, y + step),
+        worldToScreen(x, y + step)
+      ];
+      if (!ug) {
+        if (Game.overlay === 'terrain') {
+          const t = clamp((h - 2) / 28, 0, 1);
+          const r = Math.floor(lerp(34, 217, t));
+          const g = Math.floor(lerp(139, 119, t));
+          const b = Math.floor(lerp(68, 54, t));
+          drawPoly(ctx, pts, `rgba(${r}, ${g}, ${b}, 0.55)`, 'rgba(255, 255, 255, 0.18)', 0.9);
+        } else if (h > 15) {
+          const shade = clamp((h - 15) / 22, 0, 0.28);
+          drawPoly(ctx, pts, `rgba(187, 247, 208, ${shade})`, 'rgba(255, 255, 255, 0.04)', 0.6);
+        }
+      }
+    }
+  }
+
+  // Playable City Border Frame (Dashed Skyline Boundary)
   drawPoly(
     ctx,
     worldCorners,
-    ug ? '#0c1624' : '#23753d',
-    ug ? 'rgba(56, 189, 248, 0.35)' : 'rgba(134, 239, 172, 0.25)',
-    2
+    null,
+    ug ? 'rgba(56, 189, 248, 0.45)' : 'rgba(250, 204, 21, 0.35)',
+    1.8
   );
 
-  ctx.strokeStyle = ug ? 'rgba(56, 189, 248, 0.06)' : 'rgba(255, 255, 255, 0.045)';
-  ctx.lineWidth = 1;
-  for (let g = 160; g < WORLD_SIZE; g += 160) {
-    const a = worldToScreen(g, 0), b = worldToScreen(g, WORLD_SIZE);
-    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    const c = worldToScreen(0, g), d = worldToScreen(WORLD_SIZE, g);
-    ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.stroke();
-  }
+  // External Highway extension beyond southern border
+  const hx = WORLD_SIZE * 0.68;
+  const hStart = worldToScreen(hx, WORLD_SIZE - 12);
+  const hEnd = worldToScreen(hx, WORLD_SIZE + EXT);
+  ctx.strokeStyle = '#181d28';
+  ctx.lineWidth = 38 * UNIT_SCALE * z * 0.707;
+  ctx.beginPath(); ctx.moveTo(hStart.x, hStart.y); ctx.lineTo(hEnd.x, hEnd.y); ctx.stroke();
 
-  // 2. CONTINUOUS FLOWING RIVER
-  const cam = Game.camera;
+  // 2. GRAVITY-DRIVEN FLOWING RIVER (North Highlands -> South Lowlands)
+  const riverScale = UNIT_SCALE * z * 0.70710678;
   ctx.save();
-  ctx.translate(W * 0.5 + cam.x, H * 0.5 + cam.y);
-  ctx.scale(1, cam.pitch);
-  ctx.beginPath();
-  for (let y = 0; y <= WORLD_SIZE; y += 20) {
-    const rx = riverCenterX(y);
-    const pIso = worldToIso(rx, y);
-    const px = pIso.x * z;
-    const py = (pIso.y / cam.pitch) * z;
-    if (y === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  const riverScale = UNIT_SCALE * z * 0.70710678;
 
+  // Sandy riverbanks
+  ctx.beginPath();
+  for (let y = -EXT; y <= WORLD_SIZE + EXT; y += 30) {
+    const p = worldToScreen(riverCenterX(y), y);
+    if (y === -EXT) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
+  }
   ctx.strokeStyle = ug ? '#2e2922' : '#d4a574';
-  ctx.lineWidth = 152 * riverScale;
+  ctx.lineWidth = 148 * riverScale;
   ctx.stroke();
 
+  // Deep water channel (widening downstream)
   ctx.strokeStyle = ug ? '#0b2240' : '#1d4ed8';
-  ctx.lineWidth = 104 * riverScale;
+  ctx.lineWidth = 102 * riverScale;
   ctx.stroke();
 
-  if (!ug && z > 0.45) {
-    ctx.strokeStyle = 'rgba(147, 197, 253, 0.22)';
-    ctx.lineWidth = Math.max(1.2, 2 * z);
-    ctx.setLineDash([22 * z, 18 * z]);
-    ctx.lineDashOffset = -Game.animTime * 24 * z;
+  // Animated downstream current lines (North -> South)
+  if (!ug && z > 0.42) {
+    ctx.strokeStyle = 'rgba(147, 197, 253, 0.28)';
+    ctx.lineWidth = Math.max(1.2, 2.1 * z);
+    ctx.setLineDash([24 * z, 18 * z]);
+    ctx.lineDashOffset = -Game.animTime * 28 * z;
     ctx.stroke();
     ctx.setLineDash([]);
   }
   ctx.restore();
 
-  // 3. OVERLAYS
+  // 3. DATA OVERLAY HEAT FIELDS
   if (Game.overlay === 'pollution' || Game.overlay === 'landvalue') {
     for (let y = 60; y < WORLD_SIZE; y += 90) {
       for (let x = 60; x < WORLD_SIZE; x += 90) {
@@ -404,6 +438,17 @@ export function render() {
   }
   ctx.restore();
 
+  // Show pinpoint node connection dots when road tool is active
+  if (Game.selectedTool && Game.selectedTool.roadType) {
+    for (const n of Game.nodes) {
+      const scr = worldToScreen(n.x, n.y);
+      ctx.fillStyle = n.isRoundabout ? 'rgba(250, 204, 21, 0.85)' : 'rgba(56, 189, 248, 0.75)';
+      ctx.beginPath();
+      ctx.arc(scr.x, scr.y, Math.max(3, 4 * z), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   // 6. ROADSIDE LOTS
   const showEmptyLots = Game.selectedTool && Game.selectedTool.zoneType;
   ctx.save();
@@ -428,8 +473,8 @@ export function render() {
     renderables.push({ kind: 'tree', depth: getWorldDepth(tr.x, tr.y), tr });
   }
   for (const l of Game.lots) {
-    if (l.zone && l.level > 0) {
-      renderables.push({ kind: 'zoneBuilding', depth: getWorldDepth(l.x, l.y), l });
+    if (l.zone) {
+      renderables.push({ kind: 'zoneLot', depth: getWorldDepth(l.x, l.y), l });
     }
   }
   for (const b of Game.buildings) {
@@ -455,10 +500,15 @@ export function render() {
 
   if (!ug) {
     for (const v of Game.vehicles) {
-      // Right-hand lane offset so oncoming traffic drives on right side cleanly
       const seg = Game.segments.find(s => s.id === v.segId);
       const spec = seg ? (ROAD_SPECS[seg.type] || ROAD_SPECS.road_local) : ROAD_SPECS.road_local;
-      const laneOff = v.orbitNodeId ? 0 : (spec.width * 0.22);
+      // Multi-lane right-hand offset (inner vs outer lane on 4-lane avenues)
+      let laneOff = 0;
+      if (!v.orbitNodeId) {
+        laneOff = spec.lanes === 4
+          ? spec.width * (v.lane === 1 ? 0.14 : 0.31)
+          : spec.width * 0.22;
+      }
       const rx = v.x - Math.sin(v.angle) * laneOff;
       const ry = v.y + Math.cos(v.angle) * laneOff;
       renderables.push({ kind: 'vehicle', depth: getWorldDepth(rx, ry), v, rx, ry });
@@ -475,17 +525,20 @@ export function render() {
       drawTreeAt(ctx, item.tr.x, item.tr.y, item.tr.r, item.tr.variant);
     } else if (item.kind === 'roadTree') {
       drawTreeAt(ctx, item.tx, item.ty, 3.6, 0.7);
-    } else if (item.kind === 'zoneBuilding') {
+    } else if (item.kind === 'zoneLot') {
       const l = item.l;
-      const heights = { R: [0, 14, 27, 44], C: [0, 16, 32, 52], I: [0, 12, 20, 29] };
-      const palettes = {
-        R: [['#86efac', '#22c55e', '#16a34a'], ['#6ee7b7', '#10b981', '#059669'], ['#bbf7d0', '#4ade80', '#15803d']],
-        C: [['#93c5fd', '#3b82f6', '#2563eb'], ['#7dd3fc', '#0ea5e9', '#0284c7'], ['#bae6fd', '#38bdf8', '#0369a1']],
-        I: [['#fde68a', '#eab308', '#ca8a04'], ['#fcd34d', '#f59e0b', '#d97706'], ['#fef08a', '#facc15', '#a16207']]
-      };
-      const h = heights[l.zone][l.level] || 14;
-      const pal = palettes[l.zone][clamp(l.level - 1, 0, 2)];
-      drawOrientedBox(ctx, l.x, l.y, l.w * 0.76, l.d * 0.76, l.angle, h, pal[0], pal[1], pal[2], l.zone !== 'I' && l.level >= 2);
+      let h = 2;
+      if (l.level > 0) {
+        const heights = { R: [0, 14, 27, 44], C: [0, 16, 32, 52], I: [0, 12, 20, 29] };
+        const palettes = {
+          R: [['#86efac', '#22c55e', '#16a34a'], ['#6ee7b7', '#10b981', '#059669'], ['#bbf7d0', '#4ade80', '#15803d']],
+          C: [['#93c5fd', '#3b82f6', '#2563eb'], ['#7dd3fc', '#0ea5e9', '#0284c7'], ['#bae6fd', '#38bdf8', '#0369a1']],
+          I: [['#fde68a', '#eab308', '#ca8a04'], ['#fcd34d', '#f59e0b', '#d97706'], ['#fef08a', '#facc15', '#a16207']]
+        };
+        h = heights[l.zone][l.level] || 14;
+        const pal = palettes[l.zone][clamp(l.level - 1, 0, 2)];
+        drawOrientedBox(ctx, l.x, l.y, l.w * 0.76, l.d * 0.76, l.angle, h, pal[0], pal[1], pal[2], l.zone !== 'I' && l.level >= 2);
+      }
 
       if (!ug) {
         const alerts = [];
@@ -551,14 +604,14 @@ export function render() {
         isBus ? '#0284c7' : item.v.color,
         '#1e293b',
         false,
-        item.v.elev || 0
+        item.v.elev || getElevationAt(item.rx, item.ry)
       );
       ctx.globalAlpha = ug ? 0.24 : 1.0;
     }
   }
   ctx.restore();
 
-  // 8. LIVE BLUEPRINT PREVIEWS & VALIDATION FEEDBACK
+  // 8. LIVE BLUEPRINT PREVIEWS
   ctx.save();
   ctx.globalAlpha = 1.0;
 
@@ -664,7 +717,7 @@ export function render() {
     ctx.strokeStyle = hov.snapType === 'node' ? '#facc15' : '#38bdf8';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(scr.x, scr.y, hov.snapType ? 8 : 5, 0, Math.PI * 2);
+    ctx.arc(scr.x, scr.y, hov.snapType ? 9 : 5, 0, Math.PI * 2);
     ctx.stroke();
   }
 

@@ -1,4 +1,4 @@
-import { ROAD_SPECS, ROUNDABOUT_RADIUS } from '../core/config.js';
+import { WORLD_SIZE, ROAD_SPECS, ROUNDABOUT_RADIUS } from '../core/config.js';
 import {
   Game, clamp, rndi, getNodeById, getConnectedSegments,
   findNearestRoadNode, getPollutionAt, saveGame
@@ -26,7 +26,9 @@ export function updateZones() {
     const hasAllUtils = l.powered && l.watered && l.sewaged;
     const demandVal = l.zone === 'R' ? Game.demand.R : (l.zone === 'C' ? Game.demand.C : Game.demand.I);
 
-    if (hasAllUtils && l.level < 3 && demandVal > 35 && Math.random() < 0.09 * (demandVal / 100)) {
+    // Fast initial settlement (level 0 -> 1) when utilities are connected
+    const buildRate = l.level === 0 ? 0.26 : 0.09;
+    if (hasAllUtils && l.level < 3 && demandVal > 30 && Math.random() < buildRate * (demandVal / 100)) {
       l.level++;
     } else if ((!hasAllUtils || demandVal < 12) && l.level > 0 && Math.random() < 0.03) {
       l.level--;
@@ -112,67 +114,81 @@ export function updateEconomy() {
 function spawnCommuterVehicle(validSegs) {
   const resLots = Game.lots.filter(l => l.zone === 'R' && l.level > 0);
   const workLots = Game.lots.filter(l => (l.zone === 'C' || l.zone === 'I') && l.level > 0);
+  const extNode = Game.nodes.find(n => n.isExternal || n.y > WORLD_SIZE - 25);
+
+  let nStart = null;
+  let nGoal = null;
 
   if (resLots.length > 0 && workLots.length > 0) {
+    const toWork = Math.random() < 0.5;
     const rLot = resLots[rndi(0, resLots.length - 1)];
     const wLot = workLots[rndi(0, workLots.length - 1)];
-    const nStart = findNearestRoadNode(rLot.x, rLot.y, 120);
-    const nGoal = findNearestRoadNode(wLot.x, wLot.y, 120);
+    nStart = findNearestRoadNode(toWork ? rLot.x : wLot.x, toWork ? rLot.y : wLot.y, 130);
+    nGoal = findNearestRoadNode(toWork ? wLot.x : rLot.x, toWork ? wLot.y : rLot.y, 130);
+  } else if (resLots.length > 0 && extNode) {
+    // New immigrants arriving from highway to their new homes!
+    const rLot = resLots[rndi(0, resLots.length - 1)];
+    nStart = extNode;
+    nGoal = findNearestRoadNode(rLot.x, rLot.y, 130);
+  }
 
-    if (nStart && nGoal && nStart.id !== nGoal.id) {
-      const path = findPathAStar(nStart.id, nGoal.id);
-      if (path && path.length > 0) {
-        const firstStep = path[0];
-        const seg = Game.segments.find(s => s.id === firstStep.segId);
-        if (seg && seg.samples && seg.samples.length >= 2) {
-          const dir = seg.startId === firstStep.fromNodeId ? 1 : -1;
-          const pt = dir === 1 ? seg.samples[0] : seg.samples[seg.samples.length - 1];
-          return {
-            kind: 'car',
-            segId: seg.id,
-            dist: dir === 1 ? 0 : seg.length,
-            dir,
-            path,
-            pathIdx: 0,
-            x: pt.x,
-            y: pt.y,
-            angle: dir === 1 ? pt.angle : pt.angle + Math.PI,
-            orbitNodeId: null,
-            orbitAngle: 0,
-            orbitTimer: 0,
-            color: ['#ef4444', '#38bdf8', '#facc15', '#c084fc', '#4ade80', '#f97316'][rndi(0, 5)],
-            speed: 50 + Math.random() * 24
-          };
-        }
+  if (nStart && nGoal && nStart.id !== nGoal.id) {
+    const path = findPathAStar(nStart.id, nGoal.id);
+    if (path && path.length > 0) {
+      const firstStep = path[0];
+      const seg = Game.segments.find(s => s.id === firstStep.segId);
+      if (seg && seg.samples && seg.samples.length >= 2) {
+        const dir = seg.startId === firstStep.fromNodeId ? 1 : -1;
+        const pt = dir === 1 ? seg.samples[0] : seg.samples[seg.samples.length - 1];
+        return {
+          kind: 'car',
+          lane: rndi(0, 1),
+          segId: seg.id,
+          dist: dir === 1 ? 0 : seg.length,
+          dir,
+          path,
+          pathIdx: 0,
+          x: pt.x,
+          y: pt.y,
+          elev: pt.elev || 0,
+          angle: dir === 1 ? pt.angle : pt.angle + Math.PI,
+          orbitNodeId: null,
+          orbitAngle: 0,
+          orbitTimer: 0,
+          color: ['#ef4444', '#38bdf8', '#facc15', '#c084fc', '#4ade80', '#f97316'][rndi(0, 5)],
+          speed: 50 + Math.random() * 24
+        };
       }
     }
   }
 
-  // Fallback general traffic along road graph
-  const seg = validSegs[rndi(0, validSegs.length - 1)];
-  const pt = seg.samples[0];
+  // Incoming highway visitor heading into the city network
+  const entrySeg = validSegs.find(s => s.type === 'highway') || validSegs[rndi(0, validSegs.length - 1)];
+  const pt = entrySeg.samples[0];
   return {
     kind: 'car',
-    segId: seg.id,
+    lane: rndi(0, 1),
+    segId: entrySeg.id,
     dist: 0,
     dir: 1,
     path: null,
     pathIdx: 0,
     x: pt.x,
     y: pt.y,
+    elev: pt.elev || 0,
     angle: pt.angle,
     orbitNodeId: null,
     orbitAngle: 0,
     orbitTimer: 0,
     color: ['#ef4444', '#38bdf8', '#facc15', '#c084fc', '#4ade80'][rndi(0, 4)],
-    speed: 48 + Math.random() * 24
+    speed: 48 + Math.random() * 22
   };
 }
 
 function spawnTransitBus() {
   if (Game.busStops.length < 2) return null;
   const sA = Game.busStops[rndi(0, Game.busStops.length - 1)];
-  let sB = Game.busStops[rndi(0, Game.busStops.length - 1)];
+  const sB = Game.busStops[rndi(0, Game.busStops.length - 1)];
   if (sA.nodeId === sB.nodeId) return null;
 
   const path = findPathAStar(sA.nodeId, sB.nodeId);
@@ -186,6 +202,7 @@ function spawnTransitBus() {
   const pt = dir === 1 ? seg.samples[0] : seg.samples[seg.samples.length - 1];
   return {
     kind: 'bus',
+    lane: 0,
     segId: seg.id,
     dist: dir === 1 ? 0 : seg.length,
     dir,
@@ -193,6 +210,7 @@ function spawnTransitBus() {
     pathIdx: 0,
     x: pt.x,
     y: pt.y,
+    elev: pt.elev || 0,
     angle: dir === 1 ? pt.angle : pt.angle + Math.PI,
     orbitNodeId: null,
     orbitAngle: 0,
@@ -214,7 +232,7 @@ export function updateTrafficDecayAndSpawns() {
   }
 
   const busReduction = Math.min(0.45, Game.busStops.length * 0.05);
-  const baseCars = validSegs.length > 0 ? Math.min(45, Math.floor((Game.population / 15) * (1 - busReduction)) + 4) : 0;
+  const baseCars = validSegs.length > 0 ? Math.min(45, Math.floor((Game.population / 14) * (1 - busReduction)) + 4) : 0;
   const carCount = Game.vehicles.filter(v => v.kind !== 'bus').length;
 
   if (carCount < baseCars && validSegs.length > 0) {
@@ -283,7 +301,8 @@ export function updateVehiclesSmooth(dt) {
     }
 
     const spec = ROAD_SPECS[seg.type] || ROAD_SPECS.road_local;
-    const speedScale = (spec.speedLimit || 55) / 55;
+    const laneSpeedBonus = (spec.lanes === 4 && v.lane === 1) ? 1.14 : 1.0;
+    const speedScale = ((spec.speedLimit || 55) / 55) * laneSpeedBonus;
     v.dist += v.dir * v.speed * speedScale * Game.speed * dt;
     const pt = getPointAlongSamples(seg.samples, clamp(v.dist, 0, seg.length));
     v.x = pt.x;
@@ -295,7 +314,13 @@ export function updateVehiclesSmooth(dt) {
       const arrivedNodeId = v.dist >= seg.length ? seg.endId : seg.startId;
       const node = getNodeById(arrivedNodeId);
 
-      // Follow A* planned path if available
+      // Exit city cleanly if reaching external highway border
+      if (node && (node.isExternal || node.y > WORLD_SIZE - 22)) {
+        Game.vehicles.splice(vi, 1);
+        continue;
+      }
+
+      // Follow A* planned route
       if (v.path) {
         if (v.pathIdx + 1 < v.path.length) {
           if (node && node.isRoundabout) {
@@ -320,7 +345,7 @@ export function updateVehiclesSmooth(dt) {
             continue;
           }
         } else {
-          // Commuter arrived at destination
+          // Arrived at destination building/lot -> park and despawn cleanly
           Game.vehicles.splice(vi, 1);
           continue;
         }
@@ -339,19 +364,16 @@ export function updateVehiclesSmooth(dt) {
         return true;
       });
       const nonUTurn = outgoing.filter(s => s.id !== seg.id);
-      const pool = nonUTurn.length > 0 ? nonUTurn : outgoing;
 
-      if (pool.length > 0) {
-        const nextSeg = pool[rndi(0, pool.length - 1)];
+      if (nonUTurn.length > 0) {
+        const nextSeg = nonUTurn[rndi(0, nonUTurn.length - 1)];
         const nSpec = ROAD_SPECS[nextSeg.type] || ROAD_SPECS.road_local;
         nextSeg.traffic = Math.min(1, nextSeg.traffic + nSpec.cap * trafficFactor);
         v.segId = nextSeg.id;
         v.dir = nextSeg.startId === arrivedNodeId ? 1 : -1;
         v.dist = v.dir === 1 ? 0 : nextSeg.length;
-      } else if (!spec.oneWay) {
-        v.dir *= -1;
-        v.dist = clamp(v.dist, 0, seg.length);
       } else {
+        // Dead-end street: park into local building instead of bouncing back and forth endlessly
         Game.vehicles.splice(vi, 1);
       }
     }

@@ -1,5 +1,5 @@
 import { HALF_WORLD, UNIT_SCALE, MIN_ZOOM, MAX_ZOOM, DEFAULT_PITCH, BASE_ISO_ANGLE } from '../core/config.js';
-import { Game, clamp } from '../core/state.js';
+import { Game, clamp, getElevationAt } from '../core/state.js';
 
 export function worldToIso(wx, wy) {
   const cx = (wx - HALF_WORLD) * UNIT_SCALE;
@@ -37,16 +37,21 @@ export function isoToScreen(ix, iy) {
   };
 }
 
-export function worldToScreen(wx, wy) {
+export function worldToScreen(wx, wy, elev = null) {
   const iso = worldToIso(wx, wy);
-  return isoToScreen(iso.x, iso.y);
+  const h = elev !== null ? elev : getElevationAt(wx, wy);
+  return isoToScreen(iso.x, iso.y - h);
 }
 
 export function screenToWorld(sx, sy) {
   const c = Game.camera;
   const ix = (sx - Game.width * 0.5 - c.x) / c.zoom;
   const iy = (sy - Game.height * 0.5 - c.y) / c.zoom;
-  return isoToWorld(ix, iy);
+  const p0 = isoToWorld(ix, iy);
+  const h0 = getElevationAt(p0.x, p0.y);
+  const p1 = isoToWorld(ix, iy + h0);
+  const h1 = getElevationAt(p1.x, p1.y);
+  return isoToWorld(ix, iy + h1);
 }
 
 export function getWorldDepth(wx, wy) {
@@ -56,16 +61,17 @@ export function getWorldDepth(wx, wy) {
   return cx * Math.sin(theta) + cy * Math.cos(theta);
 }
 
-export function getOrientedCornersScreen(wx, wy, w, d, angle) {
+export function getOrientedCornersScreen(wx, wy, w, d, angle, elev = null) {
   const cosA = Math.cos(angle);
   const sinA = Math.sin(angle);
   const hw = w * 0.5;
   const hd = d * 0.5;
+  const baseElev = elev !== null ? elev : getElevationAt(wx, wy);
   return [
-    worldToScreen(wx - hw * cosA + hd * sinA, wy - hw * sinA - hd * cosA),
-    worldToScreen(wx + hw * cosA + hd * sinA, wy + hw * sinA - hd * cosA),
-    worldToScreen(wx + hw * cosA - hd * sinA, wy + hw * sinA + hd * cosA),
-    worldToScreen(wx - hw * cosA - hd * sinA, wy - hw * sinA + hd * cosA)
+    worldToScreen(wx - hw * cosA + hd * sinA, wy - hw * sinA - hd * cosA, baseElev),
+    worldToScreen(wx + hw * cosA + hd * sinA, wy + hw * sinA - hd * cosA, baseElev),
+    worldToScreen(wx + hw * cosA - hd * sinA, wy + hw * sinA + hd * cosA, baseElev),
+    worldToScreen(wx - hw * cosA - hd * sinA, wy - hw * sinA + hd * cosA, baseElev)
   ];
 }
 

@@ -1,7 +1,7 @@
 import { ROAD_SPECS, BUILDING_SPECS, TOOLS } from '../core/config.js';
 import {
-  Game, fmtMoney, distPointToSegment, getPollutionAt, getLandValueAt,
-  serializeCity, deserializeCity, resetGame
+  Game, fmtMoney, distPointToSegment, isWaterAt, getElevationAt, getRiverFlowSpeedAt,
+  getPollutionAt, getLandValueAt, serializeCity, deserializeCity, resetGame
 } from '../core/state.js';
 import { updateCameraHUD, resetCameraOrientation } from '../render/camera.js';
 import { applyDeviceMode } from '../input/controls.js';
@@ -12,7 +12,7 @@ export function showToast(msg) {
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(t._timer);
-  t._timer = setTimeout(() => t.classList.remove('show'), 2200);
+  t._timer = setTimeout(() => t.classList.remove('show'), 2500);
 }
 
 export function setGameSpeed(spd) {
@@ -43,6 +43,7 @@ export function updateOverlayIndicator() {
   const ind = document.getElementById('overlayIndicator');
   if (Game.overlay) {
     const names = {
+      terrain: '⛰️ Relyef və yüksəklik xətləri',
       traffic: '🚦 Trafik sıxlığı rejimi',
       pollution: '☣️ Çirklənmə rejimi',
       landvalue: '💎 Torpaq dəyəri rejimi'
@@ -93,8 +94,15 @@ export function showQueryInfo(wx, wy) {
   const sheet = document.getElementById('infoSheet');
   document.getElementById('taxPanel').classList.remove('show');
 
-  let title = `Məkan (${Math.round(wx)}m, ${Math.round(wy)}m)`;
+  const elev = Math.round(getElevationAt(wx, wy));
+  const onWater = isWaterAt(wx, wy);
+
+  let title = onWater ? `Axar Çay Yatağı (${elev}m)` : `Ərazi (${Math.round(wx)}m, ${Math.round(wy)}m)`;
   let rows = [];
+
+  if (onWater) {
+    rows.push(['Axın istiqaməti / sürəti', `Şimal → Cənub · ${getRiverFlowSpeedAt(wy)} m/s`]);
+  }
 
   const hitBld = Game.buildings.find(b => Math.hypot(wx - b.x, wy - b.y) < Math.max(b.w, b.d) * 0.65);
   const hitLot = Game.lots.find(l => Math.hypot(wx - l.x, wy - l.y) < 18);
@@ -120,16 +128,18 @@ export function showQueryInfo(wx, wy) {
     title = hitLot.zone ? `${zNames[hitLot.zone]} Zonası` : 'Boş Yolboyu Parsel';
     rows.push(['İnkişaf səviyyəsi', `Səviyyə ${hitLot.level} / 3`]);
     rows.push(['Elektrik', hitLot.powered ? '⚡ Aktiv' : '❌ Kabel lazımdır']);
-    rows.push(['Su / Kanalizasiya', `${hitLot.watered ? '💧' : '❌'} / ${hitLot.sewaged ? '🚽' : '❌'}`]);
+    rows.push(['Su təchizatı', hitLot.watered ? '💧 Aktiv' : '❌ Su borusu lazımdır']);
+    rows.push(['Kanalizasiya', hitLot.sewaged ? '🚽 Aktiv' : '❌ Kanalizasiya qurğusu/boru lazımdır']);
   } else if (hitNode) {
     title = 'Dairəvi Kəsişmə (Təkistiqamətli)';
   } else if (hitSeg) {
     const spec = ROAD_SPECS[hitSeg.type] || ROAD_SPECS.road_local;
     title = spec.name + (hitSeg.isBridge ? ' (Körpü)' : '');
-    rows.push(['Uzunluq', `${Math.round(hitSeg.length)} m`]);
+    rows.push(['Uzunluq / Zolaq', `${Math.round(hitSeg.length)} m · ${spec.lanes} zolaq`]);
     rows.push(['Trafik sıxlığı', `${Math.round(hitSeg.traffic * 100)}%`]);
   }
 
+  rows.push(['Relyef yüksəkliyi', `+${elev} m (Dəniz səviyyəsindən)`]);
   rows.push(['Çirklənmə / Torpaq dəyəri', `${Math.round(getPollutionAt(wx, wy))} / ${Math.round(getLandValueAt(wx, wy))}`]);
 
   let html = `<div class="panelHeader"><h3>${title}</h3><button class="closeMini" id="closeInfoSheetBtn">✕</button></div>`;
@@ -269,7 +279,7 @@ export function setupUI() {
   document.getElementById('snapToggleBtn').addEventListener('click', (e) => {
     Game.snapEnabled = !Game.snapEnabled;
     e.currentTarget.classList.toggle('active', Game.snapEnabled);
-    showToast(Game.snapEnabled ? '🧲 Yol maqniti aktivdir' : 'Yol maqniti söndürüldü');
+    showToast(Game.snapEnabled ? '🧲 Yol və düyün maqniti aktivdir' : 'Yol maqniti söndürüldü');
   });
 
   document.querySelectorAll('#timeControls .tbtn').forEach(btn => {

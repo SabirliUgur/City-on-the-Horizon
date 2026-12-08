@@ -3,7 +3,7 @@ import {
   ROUNDABOUT_RADIUS, ROAD_SPECS, BUILDING_SPECS
 } from '../core/config.js';
 import {
-  Game, genId, clamp, rnd, inWorldBounds, isWaterAt,
+  Game, genId, clamp, rnd, inWorldBounds, isWaterAt, getElevationAt,
   distPointToSegment, lineLineIntersection, getNodeById, getConnectedSegments
 } from '../core/state.js';
 
@@ -37,7 +37,7 @@ export function sampleSegment(seg) {
     if (i > 0) {
       totalLen += Math.hypot(pt.x - rawPts[i - 1].x, pt.y - rawPts[i - 1].y);
     }
-    rawPts.push({ x: pt.x, y: pt.y, angle: pt.angle, dist: totalLen, elev: 0 });
+    rawPts.push({ x: pt.x, y: pt.y, angle: pt.angle, dist: totalLen, elev: getElevationAt(pt.x, pt.y) });
   }
 
   const trimStart = n0.isRoundabout ? ROUNDABOUT_RADIUS * 0.85 : 0;
@@ -52,7 +52,7 @@ export function sampleSegment(seg) {
   let cleanLen = 0;
   let waterHits = 0;
   for (let i = 0; i < trimmed.length; i++) {
-    if (i > 0) cleanLen += Math.hypot(trimmed[i].x - trimmed[i - 1].x, trimmed[i - 1].y - trimmed[i].y);
+    if (i > 0) cleanLen += Math.hypot(trimmed[i].x - trimmed[i - 1].x, trimmed[i].y - trimmed[i - 1].y);
     trimmed[i].dist = cleanLen;
     if (isWaterAt(trimmed[i].x, trimmed[i].y)) waterHits++;
   }
@@ -61,11 +61,13 @@ export function sampleSegment(seg) {
   seg.length = Math.max(1, cleanLen);
   seg.isBridge = waterHits >= 2;
 
-  // Gentle arch elevation over river bridges
   if (seg.isBridge) {
+    const bankStart = getElevationAt(trimmed[0].x, trimmed[0].y);
+    const bankEnd = getElevationAt(trimmed[trimmed.length - 1].x, trimmed[trimmed.length - 1].y);
+    const deckBase = Math.max(bankStart, bankEnd) + 2;
     for (let i = 0; i < seg.samples.length; i++) {
       const ratio = seg.samples[i].dist / seg.length;
-      seg.samples[i].elev = Math.sin(ratio * Math.PI) * 7.5;
+      seg.samples[i].elev = deckBase + Math.sin(ratio * Math.PI) * 5.5;
     }
   }
 }
@@ -181,7 +183,7 @@ export function initWorld() {
   Game.utilEdges = [];
   Game.busStops = [];
 
-  for (let i = 0; i < 140; i++) {
+  for (let i = 0; i < 150; i++) {
     const tx = rnd(45, WORLD_SIZE - 45);
     const ty = rnd(45, WORLD_SIZE - 45);
     if (!isWaterAt(tx, ty) && Math.abs(tx - (WORLD_SIZE * 0.34 + Math.sin(ty * 0.008) * 110)) > 88) {
@@ -190,9 +192,9 @@ export function initWorld() {
   }
 
   const hx = WORLD_SIZE * 0.68;
-  const n0 = { id: genId(), x: hx, y: WORLD_SIZE - 12, isRoundabout: false };
-  const n1 = { id: genId(), x: hx, y: WORLD_SIZE - 150, isRoundabout: false };
-  const n2 = { id: genId(), x: hx, y: WORLD_SIZE - 260, isRoundabout: false };
+  const n0 = { id: genId(), x: hx, y: WORLD_SIZE - 12, isRoundabout: false, isExternal: true };
+  const n1 = { id: genId(), x: hx, y: WORLD_SIZE - 150, isRoundabout: false, isExternal: false };
+  const n2 = { id: genId(), x: hx, y: WORLD_SIZE - 260, isRoundabout: false, isExternal: false };
   Game.nodes.push(n0, n1, n2);
 
   const s0 = { id: genId(), startId: n0.id, endId: n1.id, ctrlX: hx, ctrlY: WORLD_SIZE - 80, type: 'highway', traffic: 0, samples: [], length: 0, isBridge: false };
@@ -207,13 +209,14 @@ export function snapRoadPoint(wx, wy, anchorPt = null) {
   let y = clamp(wy, WORLD_MARGIN, WORLD_SIZE - WORLD_MARGIN);
   if (!Game.snapEnabled) return { x, y, snapType: null, nodeId: null, splitSeg: null };
 
-  // 1. Snap to existing road node (land only)
+  // 1. Pinpoint snap to existing road nodes & roundabouts
   let bestNode = null;
-  let bestNodeDist = SNAP_NODE_DIST;
+  let bestNodeDist = Infinity;
   for (const n of Game.nodes) {
     if (isWaterAt(n.x, n.y)) continue;
     const d = Math.hypot(x - n.x, y - n.y);
-    if (d < bestNodeDist) {
+    const maxSnap = n.isRoundabout ? (ROUNDABOUT_RADIUS + 12) : SNAP_NODE_DIST;
+    if (d <= maxSnap && d < bestNodeDist) {
       bestNodeDist = d;
       bestNode = n;
     }
@@ -222,7 +225,7 @@ export function snapRoadPoint(wx, wy, anchorPt = null) {
     return { x: bestNode.x, y: bestNode.y, snapType: 'node', nodeId: bestNode.id, splitSeg: null };
   }
 
-  // 2. Snap to existing non-bridge road segment
+  // 2. Snap to existing non-bridge road segment (or its endpoints if close)
   let bestHit = null;
   let bestSeg = null;
   let bestSegDist = SNAP_SEG_DIST;
@@ -240,6 +243,15 @@ export function snapRoadPoint(wx, wy, anchorPt = null) {
     }
   }
   if (bestSeg && bestHit) {
+    // Check if hit point is very close to segment's start or end node
+    const nStart = getNodeById(bestSeg.startId);
+    const nEnd = getNodeById(bestSeg.endId);
+    if (nStart && Math.hypot(bestHit.x - nStart.x, bestHit.y - nStart.y) < 18) {
+      return { x: nStart.x, y: nStart.y, snapType: 'node', nodeId: nStart.id, splitSeg: null };
+    }
+    if (nEnd && Math.hypot(bestHit.x - nEnd.x, bestHit.y - nEnd.y) < 18) {
+      return { x: nEnd.x, y: nEnd.y, snapType: 'node', nodeId: nEnd.id, splitSeg: null };
+    }
     return { x: bestHit.x, y: bestHit.y, snapType: 'segment', nodeId: null, splitSeg: bestSeg };
   }
 
@@ -271,8 +283,8 @@ function splitSegmentAtNode(seg, splitNode) {
 
   let bestT = 0.5;
   let bestD = Infinity;
-  for (let i = 0; i <= 24; i++) {
-    const t = i / 24;
+  for (let i = 0; i <= 28; i++) {
+    const t = i / 28;
     const pt = evalQuadBezier(n0, { x: seg.ctrlX, y: seg.ctrlY }, n1, t);
     const d = Math.hypot(pt.x - splitNode.x, pt.y - splitNode.y);
     if (d < bestD) { bestD = d; bestT = t; }
@@ -306,9 +318,9 @@ function splitSegmentAtNode(seg, splitNode) {
 
 function getOrCreateNodeAt(x, y, splitSeg = null) {
   for (const n of Game.nodes) {
-    if (Math.hypot(n.x - x, n.y - y) < 8) return n;
+    if (Math.hypot(n.x - x, n.y - y) < 16) return n;
   }
-  const node = { id: genId(), x, y, isRoundabout: false };
+  const node = { id: genId(), x, y, isRoundabout: false, isExternal: false };
   Game.nodes.push(node);
   if (splitSeg) {
     splitSegmentAtNode(splitSeg, node);
@@ -316,7 +328,6 @@ function getOrCreateNodeAt(x, y, splitSeg = null) {
   return node;
 }
 
-// Strict Road Validation: no border overflow, no water endpoints, no overlapping roads/buildings/zoned lots
 export function validateRoadCurve(p0, ctrl, p1, roadType) {
   const spec = ROAD_SPECS[roadType] || ROAD_SPECS.road_local;
   const chord = Math.hypot(p1.x - p0.x, p1.y - p0.y);
@@ -350,7 +361,6 @@ export function validateRoadCurve(p0, ctrl, p1, roadType) {
   const isBridge = waterCount >= 2;
   const halfW = spec.width * 0.5;
 
-  // Check collisions with civic buildings & zoned lots
   for (let i = 1; i < pts.length - 1; i++) {
     const pt = pts[i];
     for (const b of Game.buildings) {
@@ -365,7 +375,6 @@ export function validateRoadCurve(p0, ctrl, p1, roadType) {
     }
   }
 
-  // Check parallel overlap against existing segments (allow crossing, forbid riding on top of another road)
   for (const seg of Game.segments) {
     if (!seg.samples || seg.samples.length < 2) continue;
     const oSpec = ROAD_SPECS[seg.type] || ROAD_SPECS.road_local;
@@ -374,8 +383,7 @@ export function validateRoadCurve(p0, ctrl, p1, roadType) {
     let closeSamples = 0;
     for (let i = 1; i < pts.length - 1; i++) {
       const pt = pts[i];
-      // Skip near endpoints (valid T/X connection)
-      if (Math.hypot(pt.x - p0.x, pt.y - p0.y) < 20 || Math.hypot(pt.x - p1.x, pt.y - p1.y) < 20) continue;
+      if (Math.hypot(pt.x - p0.x, pt.y - p0.y) < 22 || Math.hypot(pt.x - p1.x, pt.y - p1.y) < 22) continue;
 
       for (let k = 0; k < seg.samples.length - 1; k++) {
         const a = seg.samples[k], b = seg.samples[k + 1];
@@ -390,17 +398,14 @@ export function validateRoadCurve(p0, ctrl, p1, roadType) {
       return { ok: false, reason: 'Mövcud yolun üstünə yol çəkmək olmaz', cost: 0, length: totalLen, isBridge };
     }
 
-    // Check if crossing a bridge or water intersection
     for (let i = 0; i < pts.length - 1; i++) {
       for (let k = 0; k < seg.samples.length - 1; k++) {
         const cross = lineLineIntersection(
           pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y,
           seg.samples[k].x, seg.samples[k].y, seg.samples[k + 1].x, seg.samples[k + 1].y
         );
-        if (cross) {
-          if (seg.isBridge || isWaterAt(cross.x, cross.y)) {
-            return { ok: false, reason: 'Körpü və ya su üzərində kəsişmə yaratmaq olmaz', cost: 0, length: totalLen, isBridge };
-          }
+        if (cross && (seg.isBridge || isWaterAt(cross.x, cross.y))) {
+          return { ok: false, reason: 'Körpü və ya su üzərində kəsişmə yaratmaq olmaz', cost: 0, length: totalLen, isBridge };
         }
       }
     }
@@ -415,7 +420,6 @@ export function validateRoadCurve(p0, ctrl, p1, roadType) {
   return { ok: true, reason: null, cost, length: totalLen, isBridge };
 }
 
-// Builds road AND splits any crossed existing roads into true graph Nodes
 export function buildRoadSegment(pStart, pCtrl, pEnd, roadType) {
   const snap0 = snapRoadPoint(pStart.x, pStart.y);
   const snap1 = snapRoadPoint(pEnd.x, pEnd.y, snap0);
@@ -430,7 +434,6 @@ export function buildRoadSegment(pStart, pCtrl, pEnd, roadType) {
   Game.money -= check.cost;
   Game.hooks.haptic(8);
 
-  // Sample new curve into polyline to find all exact crossings with existing segments
   const steps = Math.max(8, Math.ceil(check.length / 16));
   const poly = [];
   let accDist = 0;
@@ -440,7 +443,6 @@ export function buildRoadSegment(pStart, pCtrl, pEnd, roadType) {
     poly.push({ x: pt.x, y: pt.y, dist: accDist });
   }
 
-  // Find all intersections with existing segments
   const crossings = [];
   const snapshotSegs = [...Game.segments];
   for (let i = 0; i < poly.length - 1; i++) {
@@ -451,11 +453,10 @@ export function buildRoadSegment(pStart, pCtrl, pEnd, roadType) {
         const c = seg.samples[k], d = seg.samples[k + 1];
         const hit = lineLineIntersection(a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y);
         if (hit) {
-          // Ignore endpoints already snapped
-          if (Math.hypot(hit.x - snap0.x, hit.y - snap0.y) < 12) continue;
-          if (Math.hypot(hit.x - snap1.x, hit.y - snap1.y) < 12) continue;
+          if (Math.hypot(hit.x - snap0.x, hit.y - snap0.y) < 15) continue;
+          if (Math.hypot(hit.x - snap1.x, hit.y - snap1.y) < 15) continue;
           const along = a.dist + hit.t * (b.dist - a.dist);
-          if (!crossings.some(cr => Math.hypot(cr.x - hit.x, cr.y - hit.y) < 12)) {
+          if (!crossings.some(cr => Math.hypot(cr.x - hit.x, cr.y - hit.y) < 15)) {
             crossings.push({ x: hit.x, y: hit.y, along, segId: seg.id });
           }
         }
@@ -465,18 +466,17 @@ export function buildRoadSegment(pStart, pCtrl, pEnd, roadType) {
 
   crossings.sort((a, b) => a.along - b.along);
 
-  const startNode = getOrCreateNodeAt(snap0.x, snap0.y, snap0.splitSeg);
-  const endNode = getOrCreateNodeAt(snap1.x, snap1.y, snap1.splitSeg);
+  const startNode = snap0.nodeId ? getNodeById(snap0.nodeId) : getOrCreateNodeAt(snap0.x, snap0.y, snap0.splitSeg);
+  const endNode = snap1.nodeId ? getNodeById(snap1.nodeId) : getOrCreateNodeAt(snap1.x, snap1.y, snap1.splitSeg);
 
   const chainNodes = [startNode];
   for (const cr of crossings) {
-    // Find current segment containing cr (in case already split)
     let targetSeg = Game.segments.find(s => s.id === cr.segId);
     if (!targetSeg) {
       for (const s of Game.segments) {
         if (!s.samples) continue;
         for (let k = 0; k < s.samples.length - 1; k++) {
-          if (distPointToSegment(cr.x, cr.y, s.samples[k].x, s.samples[k].y, s.samples[k + 1].x, s.samples[k + 1].y).dist < 8) {
+          if (distPointToSegment(cr.x, cr.y, s.samples[k].x, s.samples[k].y, s.samples[k + 1].x, s.samples[k + 1].y).dist < 10) {
             targetSeg = s; break;
           }
         }
@@ -496,7 +496,6 @@ export function buildRoadSegment(pStart, pCtrl, pEnd, roadType) {
   for (let i = 0; i < chainNodes.length - 1; i++) {
     const nA = chainNodes[i];
     const nB = chainNodes[i + 1];
-    // Preserve curve control point for single-span curve, or midpoint for split chords
     const segCtrlX = chainNodes.length === 2 ? ctrl.x : (nA.x + nB.x) * 0.5;
     const segCtrlY = chainNodes.length === 2 ? ctrl.y : (nA.y + nB.y) * 0.5;
 
@@ -538,7 +537,7 @@ export function buildRoadSegment(pStart, pCtrl, pEnd, roadType) {
 
 export function tryUpgradeToRoundabout(wx, wy) {
   let target = null;
-  let bestDist = 32;
+  let bestDist = 36;
   for (const n of Game.nodes) {
     if (isWaterAt(n.x, n.y)) continue;
     const d = Math.hypot(wx - n.x, wy - n.y);
@@ -592,6 +591,15 @@ export function paintZoneBrush(wx, wy, zoneType) {
     Game.hooks.haptic(6);
     Game.hooks.updateUtilities();
     Game.hooks.updateHUD();
+
+    const sampleLot = Game.lots.find(l => l.zone === zoneType);
+    if (sampleLot && (!sampleLot.powered || !sampleLot.watered || !sampleLot.sewaged)) {
+      const missing = [];
+      if (!sampleLot.powered) missing.push('⚡ Elektrik');
+      if (!sampleLot.watered) missing.push('💧 Su');
+      if (!sampleLot.sewaged) missing.push('🚽 Kanalizasiya');
+      Game.hooks.showToast(`Əhali gəlməsi üçün çatışmır: ${missing.join(', ')}`);
+    }
     return true;
   }
   return false;

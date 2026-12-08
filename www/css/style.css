@@ -10,7 +10,7 @@ html, body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #080c14;
+  background: #14261c;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   color: #e8ecf4;
   touch-action: none;
@@ -43,10 +43,7 @@ html, body {
   text-align: center;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7);
 }
-.loaderLogo {
-  font-size: 40px;
-  margin-bottom: 6px;
-}
+.loaderLogo { font-size: 40px; margin-bottom: 6px; }
 .loaderTitle {
   font-size: 20px;
   font-weight: 800;
@@ -56,11 +53,7 @@ html, body {
   color: transparent;
   margin-bottom: 4px;
 }
-.loaderSub {
-  font-size: 11px;
-  color: #94a3b8;
-  margin-bottom: 18px;
-}
+.loaderSub { font-size: 11px; color: #94a3b8; margin-bottom: 18px; }
 .loaderBarWrap {
   width: 100%;
   height: 9px;
@@ -84,10 +77,7 @@ html, body {
   font-weight: 700;
   color: #cbd5e1;
 }
-#loaderPercentText {
-  color: #7dd3fc;
-  font-variant-numeric: tabular-nums;
-}
+#loaderPercentText { color: #7dd3fc; font-variant-numeric: tabular-nums; }
 
 #gameCanvas {
   position: absolute;
@@ -95,7 +85,7 @@ html, body {
   width: 100%;
   height: 100%;
   display: block;
-  background: radial-gradient(circle at 50% 25%, #16243d 0%, #0b1322 65%, #060911 100%);
+  background: linear-gradient(180deg, #1b3644 0%, #152b22 45%, #112219 100%);
 }
 
 .glass {
@@ -112,25 +102,24 @@ html, body {
   top: 0;
   left: 0;
   right: 0;
-  padding: calc(env(safe-area-inset-top, 0px) + 5px) max(10px, env(safe-area-inset-right, 10px)) 5px max(10px, env(safe-area-inset-left, 10px));
+  padding: calc(env(safe-area-inset-top, 0px) + 5px) max(12px, env(safe-area-inset-right, 12px)) 5px max(12px, env(safe-area-inset-left, 12px));
   display: flex;
   flex-wrap: nowrap;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
-  justify-content: space-between;
   z-index: 20;
   font-size: 11px;
 }
 #topBar .titleWrap {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex-shrink: 0;
 }
 #topBar .title {
   font-weight: 800;
-  font-size: 13px;
-  letter-spacing: 0.3px;
+  font-size: 12.5px;
+  letter-spacing: 0.2px;
   background: linear-gradient(90deg, #7dd3fc, #c084fc);
   -webkit-background-clip: text;
   background-clip: text;
@@ -138,7 +127,7 @@ html, body {
   white-space: nowrap;
 }
 .modeBadge {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 800;
   padding: 2px 6px;
   border-radius: 6px;
@@ -149,46 +138,51 @@ html, body {
   white-space: nowrap;
 }
 .statsWrap {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-wrap: nowrap;
   gap: 4px;
   align-items: center;
+  justify-content: flex-end;
   overflow-x: auto;
   scrollbar-width: none;
+  padding-right: 2px;
 }
 .statsWrap::-webkit-scrollbar { display: none; }
 .stat {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 3px;
-  padding: 4px 7px;
-  border-radius: 8px;
+  padding: 3.5px 6px;
+  border-radius: 7px;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.07);
   justify-content: center;
   white-space: nowrap;
 }
-.stat .icon { font-size: 11px; }
-.stat .val { font-weight: 700; font-variant-numeric: tabular-nums; }
+.stat .icon { font-size: 10.5px; }
+.stat .val { font-weight: 700; font-size: 10.5px; font-variant-numeric: tabular-nums; }
 .stat.good .val { color: #86efac; }
 .stat.bad .val { color: #fca5a5; }
 .stat.warn .val { color: #fcd34d; }
 
 .hudSettingsBtn {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 4px 8px;
+  width: 30px;
+  height: 28px;
   border-radius: 8px;
-  background: rgba(167, 139, 250, 0.22);
-  border: 1px solid rgba(192, 132, 252, 0.42);
+  background: rgba(167, 139, 250, 0.24);
+  border: 1px solid rgba(192, 132, 252, 0.45);
   color: #f3e8ff;
   font-size: 13px;
-  font-weight: 700;
   cursor: pointer;
-  flex-shrink: 0;
 }
-.hudSettingsBtn:active { transform: scale(0.94); }
+.hudSettingsBtn:active { transform: scale(0.93); }
 
 /* RIGHT HUD */
 #rightHud {
@@ -258,10 +252,7 @@ html, body {
   transition: transform 0.08s linear;
 }
 
-#mobileCamControls {
-  display: none;
-  gap: 5px;
-}
+#mobileCamControls { display: none; gap: 5px; }
 #mobileCamControls.show { display: flex; }
 
 /* TOP-LEFT CONTROLS */
@@ -274,12 +265,7 @@ html, body {
   gap: 5px;
   z-index: 15;
 }
-.controlRow {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  align-items: center;
-}
+.controlRow { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .tbtn {
   min-width: 34px;
   height: 34px;
@@ -456,11 +442,10 @@ html, body {
 .tool.active .cost { color: #7dd3fc; }
 .tool:active { transform: scale(0.94); }
 
-/* LANDSCAPE COMPACT ADAPTATION (SimCity BuildIt Style) */
+/* LANDSCAPE COMPACT ADAPTATION */
 @media (orientation: landscape) and (max-height: 540px) {
   #topBar { padding-top: 4px; padding-bottom: 4px; }
   #topBar .title { font-size: 12px; }
-  .stat { padding: 3px 6px; font-size: 10.5px; }
   #rightHud, #leftControls { top: 38px; }
   #bottomBar { padding-top: 5px; padding-bottom: 5px; }
   .catTab { padding: 5px 10px; font-size: 11px; }
@@ -570,11 +555,7 @@ html, body {
   user-select: text;
   -webkit-user-select: text;
 }
-.modalBox .btnRow {
-  display: flex;
-  gap: 8px;
-  margin-top: 10px;
-}
+.modalBox .btnRow { display: flex; gap: 8px; margin-top: 10px; }
 .mbtn {
   flex: 1;
   padding: 10px;

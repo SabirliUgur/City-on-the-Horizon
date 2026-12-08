@@ -1,6 +1,13 @@
 # 📋 Versiya Tarixçəsi (Changelog)
 
 
+
+## [v0.2.04.0] — 2026-12-08
+### Yeniliklər və Düzəlişlər
+* **Relyef Yüksəklik Sistemi və Qravitasiya Əsaslı Çay Axını:** Şimal dağətəyindən (+14m..+32m) cənub düzənliyinə (+1m) doğru alçalan 3D relyef modeli, izohips xətləri və yamac meyilliliyi ilə axan çay fizikası (⛰️ Relyef rejimi) əlavə edildi.
+* **Geniş Üfüq Landşaftı:** Şəhər sərhədindən kənardakı qara boşluq təpələr, davam edən çay və magistral yoldan ibarət təbii üfüq mühiti ilə əvəz olundu.
+* **Dəqiq Node Birləşmələri və Çoxzolaqlı Nəqliyyat:** Dairəvi kəsişmələrin və yolların düyün maqniti dəqiqləşdirildi; maşınlar dalanlarda geri sıçramaq əvəzinə təyinat binalarına və xarici magistrala yönəlir, prospektlərdə 2 paralel sağ zolaqla hərəkət edir.
+* **Sürətli Əhali Köçü və Boş Zona Xəbərdarlıqları:** Zonalanmış boş parsellərdə çatışmayan kommunal xidmətlər (⚡, 💧, 🚽) dərhal göstərilir və yuxarı sağ paneldəki düymə üst-üstə düşməsi aradan qaldırıldı.
 ## [v0.2.03.0] — 2026-12-08
 ### Yeniliklər və Memarlıq Təkmilləşdirmələri
 * **Avtomatik Üfüqi Ekran (Sensor Landscape):** Mobil cihazlarda oyun açıldıqda avtomatik yan üstə çevrilir və telefonu 180° döndərdikdə interfeys sinxron uyğunlaşır.

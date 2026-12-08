@@ -1,4 +1,4 @@
-export const APP_VERSION = "0.2.03.0";
+export const APP_VERSION = "0.2.04.0";
 export const GITHUB_REPO = "SabirliUgur/City-on-the-Horizon";
 
 export const WORLD_SIZE = 1440;
@@ -14,8 +14,8 @@ export const DEFAULT_PITCH = 0.50;
 export const BASE_ISO_ANGLE = Math.PI * 0.25;
 
 export const PIPE_COVERAGE_RADIUS = 135;
-export const SNAP_NODE_DIST = 24;
-export const SNAP_SEG_DIST = 18;
+export const SNAP_NODE_DIST = 28;
+export const SNAP_SEG_DIST = 20;
 export const ROUNDABOUT_RADIUS = 34;
 
 export const ROAD_SPECS = {
@@ -66,7 +66,8 @@ export const TOOLS = {
   ],
   tools: [
     { id: 'bulldoze', name: 'Söküntü', icon: '🚜', cost: 20, action: false, desc: 'Yol seqmenti, bina, zona və ya borunu sök' },
-    { id: 'query', name: 'Sorğu', icon: '🔍', cost: 0, action: false, desc: 'İstənilən obyekt və ərazi haqqında məlumat' },
+    { id: 'query', name: 'Sorğu', icon: '🔍', cost: 0, action: false, desc: 'Relyef hündürlüyü, çay axını və bina məlumatı' },
+    { id: 'overlay_terrain', name: 'Relyef', icon: '⛰️', cost: 0, action: true, desc: 'Yüksəklik xətləri və çay axını xəritəsi' },
     { id: 'overlay_traffic', name: 'Trafik', icon: '🚦', cost: 0, action: true, desc: 'Yol sıxlığı xəritəsi' },
     { id: 'overlay_pollution', name: 'Çirklənmə', icon: '☣️', cost: 0, action: true, desc: 'Hava çirklənməsi sahəsi' },
     { id: 'overlay_landvalue', name: 'Torpaq', icon: '💎', cost: 0, action: true, desc: 'Torpaq dəyəri sahəsi' },
