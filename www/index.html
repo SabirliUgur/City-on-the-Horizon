@@ -10,7 +10,6 @@
 </head>
 <body>
 
-<!-- SPLASH / LOADING SCREEN -->
 <div id="loadingScreen">
   <div class="loaderCard">
     <div class="loaderLogo">🌆</div>
@@ -28,7 +27,6 @@
 
 <canvas id="gameCanvas"></canvas>
 
-<!-- TOP BAR -->
 <div id="topBar" class="glass">
   <div class="leftTopGroup">
     <span class="modeBadge" id="hudModeBadge" title="Cihaz modunu dəyiş">💻 PC</span>
@@ -49,7 +47,6 @@
   </div>
 </div>
 
-<!-- RIGHT HUD -->
 <div id="rightHud">
   <div id="milestonePill" class="glass" title="Şəhər inkişaf mərhələsi">
     <div class="msTop"><span id="msRankName">🌱 Kiçik Qəsəbə</span><span id="msNextPop">0/100</span></div>
@@ -74,7 +71,6 @@
   </div>
 </div>
 
-<!-- TOP-LEFT CONTROLS -->
 <div id="leftControls">
   <div class="controlRow" id="timeControls">
     <button class="tbtn" data-speed="0" title="Pauza (Space)">⏸</button>
@@ -89,26 +85,22 @@
   <div id="overlayIndicator" class="glass"></div>
 </div>
 
-<!-- GENERAL CONFIRM / CANCEL ACTION BAR -->
 <div id="roadConfirmBar" class="glass">
   <span id="roadConfirmInfo"></span>
   <button class="rcBtn cancel" id="roadCancelBtn">❌ Ləğv et</button>
   <button class="rcBtn confirm" id="roadConfirmBtn">✅ Tik</button>
 </div>
 
-<!-- FLOATING ROAD DRAW MODE BAR -->
 <div id="roadModeBar" class="glass">
   <button class="rmBtn active" data-rmode="straight" title="Düz yol çək">📏 Düz</button>
   <button class="rmBtn" data-rmode="curved" title="3 nöqtəli əyri Bezier yol">〰️ Əyri</button>
   <button class="rmBtn" data-rmode="freehand" title="Barmaqla sərbəst cığır">✍️ Sərbəst</button>
 </div>
 
-<!-- PC HINT BAR -->
 <div id="pcHintBar" class="glass">
-  <b>WASD / Oxlar:</b> Hərəkət · <b>Sağ Klik + Sürüşdür:</b> Döndər və Əy · <b>Q/E:</b> Döndər · <b>R/F:</b> Əy · <b>Enter:</b> Təsdiqlə
+  <b>WASD / Oxlar:</b> Hərəkət · <b>Sağ Klik:</b> Döndər və Əy · <b>Q/E:</b> Döndər · <b>Enter:</b> Təsdiqlə
 </div>
 
-<!-- FLOATING SHEETS -->
 <div id="infoSheet" class="glass"></div>
 
 <div id="taxPanel" class="glass">
@@ -123,7 +115,6 @@
   </div>
 </div>
 
-<!-- BOTTOM TOOLBAR -->
 <div id="bottomBar" class="glass">
   <div id="categoryTabs">
     <div class="catTab active" data-cat="roads">🛣️ Yollar</div>
@@ -136,13 +127,12 @@
   <div id="toolGrid"></div>
 </div>
 
-<!-- SETTINGS MODAL -->
 <div class="modal" id="settingsModal">
   <div class="modalBox glass">
     <div class="panelHeader">
       <div>
         <h2>⚙️ Parametrlər</h2>
-        <div style="font-size:11px; color:#94a3b8; margin-top:2px;">🌆 City on the Horizon · <b id="settingsVersionText" style="color:#7dd3fc;">v0.2.08.0</b></div>
+        <div style="font-size:11px; color:#94a3b8; margin-top:2px;">🌆 City on the Horizon · <b id="settingsVersionText" style="color:#7dd3fc;">v0.2.09.0</b></div>
       </div>
       <button class="closeMini" id="closeSettingsTop">✕</button>
     </div>
@@ -169,22 +159,14 @@
       </div>
     </div>
 
-    <div class="settingGroup">
-      <div class="settingLabel">
-        <span>İdarəetmə bələdçisi</span>
-      </div>
-      <ul class="guideList" id="controlGuideList"></ul>
-    </div>
-
     <div class="btnRow">
       <button class="mbtn secondary" id="resetCamBtn">🧭 Kameranı sıfırla (0°)</button>
       <button class="mbtn" id="closeSettingsBtn">Tamam</button>
     </div>
-    <button class="mbtn" id="btnCheckUpdate" style="width:100%;margin-top:10px;background:rgba(56,189,248,0.18);border-color:#38bdf8;">🔄 Yeniləmələri yoxla (v0.2.08.0)</button>
+    <button class="mbtn" id="btnCheckUpdate" style="width:100%;margin-top:10px;background:rgba(56,189,248,0.18);border-color:#38bdf8;">🔄 Yeniləmələri yoxla (v0.2.09.0)</button>
   </div>
 </div>
 
-<!-- SAVE / EXPORT MODAL -->
 <div class="modal" id="modal">
   <div class="modalBox glass">
     <h2 id="modalTitle">Yaddaş</h2>
@@ -197,7 +179,6 @@
   </div>
 </div>
 
-<!-- TOAST -->
 <div id="toast"></div>
 
 <script type="module" src="./js/main.js"></script>

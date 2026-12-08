@@ -47,6 +47,7 @@ function resize() {
   Game.dpr = dpr;
   Game.width = window.innerWidth;
   Game.height = window.innerHeight;
+  if (!Game.canvas) return;
   Game.canvas.width = Game.width * dpr;
   Game.canvas.height = Game.height * dpr;
   Game.canvas.style.width = Game.width + 'px';
@@ -77,54 +78,64 @@ function loop(now) {
 }
 
 async function init() {
-  setBootProgress(12, 'Giriş yüklənir... Qrafik və səs mühərriki');
-  await nextFrame();
+  try {
+    setBootProgress(12, 'Giriş yüklənir... Qrafik və səs mühərriki');
+    await nextFrame();
 
-  registerHooks();
-  Game.canvas = document.getElementById('gameCanvas');
-  Game.ctx = Game.canvas.getContext('2d');
+    registerHooks();
+    Game.canvas = document.getElementById('gameCanvas');
+    Game.ctx = Game.canvas.getContext('2d');
 
-  resize();
-  window.addEventListener('resize', resize);
-  window.addEventListener('orientationchange', () => setTimeout(resize, 180));
+    resize();
+    window.addEventListener('resize', resize);
+    window.addEventListener('orientationchange', () => setTimeout(resize, 180));
 
-  setBootProgress(35, 'Giriş yüklənir... Relyef və çay yatağı qurulur');
-  await nextFrame();
-  initWorld();
+    setBootProgress(35, 'Giriş yüklənir... Relyef və çay yatağı qurulur');
+    await nextFrame();
+    initWorld();
 
-  setBootProgress(58, 'Giriş yüklənir... Yol qrafı və piyada keçidləri');
-  await nextFrame();
-  const loaded = loadGame();
+    setBootProgress(58, 'Giriş yüklənir... Yol qrafı və piyada keçidləri');
+    await nextFrame();
+    const loaded = loadGame();
 
-  Game.camera.x = 0;
-  Game.camera.y = 20;
-  Game.camera.zoom = 0.92;
+    Game.camera.x = 0;
+    Game.camera.y = 20;
+    Game.camera.zoom = 0.92;
 
-  setBootProgress(80, 'Giriş yüklənir... İqtisadiyyat və mərhələlər');
-  await nextFrame();
-  rebuildTransitNetwork();
-  updateUtilities();
-  updateDemographics();
+    setBootProgress(80, 'Giriş yüklənir... İqtisadiyyat və mərhələlər');
+    await nextFrame();
+    rebuildTransitNetwork();
+    updateUtilities();
+    updateDemographics();
 
-  setBootProgress(95, 'Giriş yüklənir... İnterfeys hazırlanır');
-  await nextFrame();
-  setupInput();
-  setupUI();
-  initUpdater();
-  if (Game.deviceMode === 'mobile') lockLandscapeOrientation();
+    setBootProgress(95, 'Giriş yüklənir... İnterfeys hazırlanır');
+    await nextFrame();
+    setupInput();
+    setupUI();
+    initUpdater();
+    if (Game.deviceMode === 'mobile') lockLandscapeOrientation();
 
-  Game.lastTickTime = performance.now();
-  Game.lastFrameTime = performance.now();
-  render();
+    Game.lastTickTime = performance.now();
+    Game.lastFrameTime = performance.now();
+    
+    // First render pass test
+    render();
 
-  setBootProgress(100, 'Hazırdır!');
-  await new Promise(r => setTimeout(r, 220));
+    setBootProgress(100, 'Hazırdır!');
+    await new Promise(r => setTimeout(r, 220));
 
-  const splash = document.getElementById('loadingScreen');
-  if (splash) splash.classList.add('hidden');
-  if (loaded) showToast('Saxlanılmış şəhər yükləndi');
+    const splash = document.getElementById('loadingScreen');
+    if (splash) splash.classList.add('hidden');
+    if (loaded) showToast('Saxlanılmış şəhər yükləndi');
 
-  requestAnimationFrame(loop);
+    requestAnimationFrame(loop);
+  } catch (err) {
+    const stage = document.getElementById('loaderStageText');
+    if (stage) {
+      stage.innerHTML = `<span style="color:#ef4444; font-size:10px;">KRİTİK XƏTA: ${err.message}<br>${err.stack}</span>`;
+    }
+    console.error("Boot Error:", err);
+  }
 }
 
 window.addEventListener('DOMContentLoaded', init);

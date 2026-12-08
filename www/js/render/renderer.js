@@ -1,6 +1,6 @@
 import {
   WORLD_SIZE, UNIT_SCALE, PIPE_COVERAGE_RADIUS, ROUNDABOUT_RADIUS,
-  ROAD_SPECS
+  ROAD_SPECS, BUILDING_SPECS
 } from '../core/config.js';
 import {
   Game, clamp, lerp, riverCenterX, getElevationAt, getNightFactor,
@@ -612,13 +612,15 @@ export function render() {
           };
           pal = palettes[l.zone][clamp(l.level - 1, 0, 2)];
         } else {
+          // REALISTIC COLORS FALLBACK
           const realR = [['#e2e8f0','#94a3b8','#64748b'], ['#fecaca','#f87171','#dc2626'], ['#fef08a','#facc15','#ca8a04'], ['#fed7aa','#fdba74','#ea580c']];
           const realC = [['#bae6fd','#38bdf8','#0284c7'], ['#e2e8f0','#94a3b8','#475569'], ['#ddd6fe','#a78bfa','#7c3aed'], ['#ccfbf1','#2dd4bf','#0f766e']];
           const realI = [['#d6d3d1','#a8a29e','#78716c'], ['#fed7aa','#f97316','#c2410c'], ['#fde047','#eab308','#a16207'], ['#9ca3af','#4b5563','#374151']];
-          const vIdx = Math.floor(l.variant * 4) % 4;
-          if (l.zone === 'R') pal = realR[vIdx];
-          else if (l.zone === 'C') pal = realC[vIdx];
-          else pal = realI[vIdx];
+          const varVal = l.variant !== undefined ? l.variant : 0;
+          const vIdx = clamp(Math.floor(varVal * 4) % 4, 0, 3);
+          if (l.zone === 'R') pal = realR[vIdx] || realR[0];
+          else if (l.zone === 'C') pal = realC[vIdx] || realC[0];
+          else pal = realI[vIdx] || realI[0];
         }
 
         const styleOpts = {
@@ -881,7 +883,6 @@ export function render() {
     ctx.stroke();
   }
 
-  // Draw relocated building ghost
   if (Game.draftBuilding) {
     const bType = Game.draftBuilding.type;
     const spec = BUILDING_SPECS[bType];
@@ -890,7 +891,6 @@ export function render() {
       const valid = db.validation ? db.validation.ok : true;
       const angle = db.validation ? db.validation.angle : 0;
       
-      const pColor = valid ? '#38bdf8' : '#ef4444';
       drawOrientedBox(ctx, db.x, db.y, spec.w, spec.d, angle, spec.h, 
         valid ? 'rgba(56, 189, 248, 0.6)' : 'rgba(239, 68, 68, 0.6)', 
         valid ? 'rgba(2, 132, 199, 0.6)' : 'rgba(185, 28, 28, 0.6)', 

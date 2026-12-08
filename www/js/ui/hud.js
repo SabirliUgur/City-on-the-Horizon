@@ -49,29 +49,34 @@ export function updateGeneralConfirmUI() {
   if (!bar) return;
 
   let show = false;
-  let val = { ok: false, cost: 0, reason: '' };
+  let val = { ok: false, cost: 0, reason: '', length: 0, angleDeg: 0 };
   let prefix = '';
+  let text = '';
 
   if (Game.draftRoad && Game.draftRoad.readyToConfirm && Game.selectedTool?.roadType) {
     show = true;
     val = Game.draftRoad.validation || val;
     prefix = val.isBridge ? '🌉 ' : '🛣️ ';
-    info.textContent = val.ok ? `${prefix}${Math.round(val.length || 0)}m · $${val.cost}` : `⚠️ ${val.reason}`;
+    const lenStr = Math.round(val.length || 0) + 'm';
+    const costStr = '$' + val.cost;
+    const angStr = val.angleDeg !== undefined ? ' · ' + val.angleDeg + '°' : '';
+    text = val.ok ? `${prefix}${lenStr} · ${costStr}${angStr}` : `⚠️ ${val.reason}`;
   } else if (Game.draftUtil && Game.draftUtil.readyToConfirm && Game.selectedTool?.underground) {
     show = true;
     val = Game.draftUtil.validation || val;
     prefix = Game.selectedTool.underground === 'pipe' ? '🚰 ' : '🔌 ';
-    info.textContent = val.ok ? `${prefix}$${val.cost}` : `⚠️ ${val.reason}`;
+    text = val.ok ? `${prefix}$${val.cost}` : `⚠️ ${val.reason}`;
   } else if (Game.draftBuilding && Game.draftBuilding.readyToConfirm) {
     show = true;
     val = Game.draftBuilding.validation || val;
     const spec = BUILDING_SPECS[Game.draftBuilding.type];
     prefix = spec ? '🏢 ' : '';
     const costText = Game.relocatingBuildingId ? 'Pulsuz köçürmə' : `$${spec?.cost || 0}`;
-    info.textContent = val.ok ? `${prefix}${costText}` : `⚠️ ${val.reason}`;
+    text = val.ok ? `${prefix}${costText}` : `⚠️ ${val.reason}`;
   }
 
   if (show) {
+    info.textContent = text;
     info.style.color = val.ok ? '#7dd3fc' : '#fca5a5';
     okBtn.disabled = !val.ok;
     bar.classList.add('show');
@@ -352,8 +357,11 @@ export function setupUI() {
     });
   });
 
-  document.getElementById('roadConfirmBtn').addEventListener('click', confirmGeneralDraft);
-  document.getElementById('roadCancelBtn').addEventListener('click', cancelGeneralDraft);
+  // Safe binding for confirm buttons (in case HTML is cached or misaligned)
+  const cBtn = document.getElementById('roadConfirmBtn');
+  if (cBtn) cBtn.addEventListener('click', confirmGeneralDraft);
+  const caBtn = document.getElementById('roadCancelBtn');
+  if (caBtn) caBtn.addEventListener('click', cancelGeneralDraft);
 
   document.querySelectorAll('#timeControls .tbtn').forEach(btn => {
     btn.addEventListener('click', () => {
